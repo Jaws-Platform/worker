@@ -1,3 +1,22 @@
 # worker
 
-Go Lambda runtime for JAWS release admission and project-scoped deployment.
+Worker is the Go Lambda runtime for JAWS release admission and project-scoped deployments. Build an image once, submit its digest and follow the resulting release as it moves through the owner-reviewed route.
+
+This runtime implements the Beacon v0.1.0 wake contract and consumes the enrollment review and worker configuration from Core v0.9.0. Beacon sends the project label and release ID to the installed worker. The worker rereads and conditionally claims the due attempt, checks the active grant and gate evidence, authenticates the target account and reconciles the observed revision before dispatch. [Beacon wake contract](https://github.com/Jaws-Platform/beacon/tree/v0.1.0#core-integration) · [Core Tooling guide](https://github.com/Jaws-Platform/core/tree/v0.9.0/examples/release-tooling)
+
+The image targets Linux/amd64. JAWS distributes it from ECR Public. During installation, mirror the chosen digest into private ECR in the Tooling region and pass the mirrored URI by digest as Core's `worker_image`. [AWS Lambda image requirements](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html) · [Runtime configuration and permissions](docs/runtime.md)
+
+## Verify locally
+
+Run the test suite with Go 1.25 or later. Point it at a loopback DynamoDB Local endpoint to exercise the Lambda handlers with the controlled STS and deployment target. The tests cover repeated and concurrent submissions, concurrent and replayed wakes, a lost deployment response, one- to three-account routes and a protected stage that advances only after valid evidence.
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 \
+  amazon/dynamodb-local@sha256:d89f8fcc6b1a39cb35976c248ed42a28c66ae00dc043099210f5571e42648ab4 \
+  -jar DynamoDBLocal.jar -inMemory -sharedDb
+```
+
+```sh
+JAWS_DYNAMODB_LOCAL=http://127.0.0.1:8000 make test GO_TEST_FLAGS="-race -count=1 -v"
+make image
+```

@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"time"
+
+	"github.com/Jaws-Platform/worker/internal/release"
+	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+)
+
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) > 1 {
+		if os.Args[1] != "prepare-policy" {
+			log.Fatal("expected prepare-policy, or run without arguments in Lambda")
+		}
+		if err := preparePolicy(os.Args[2:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+			log.Fatal(err)
+		}
+		return
+	}
+	table, project, mode := os.Getenv("RELEASE_TABLE"), os.Getenv("PROJECT"), os.Getenv("JAWS_RELEASE_MODE")
+	if table == "" || os.Getenv("AWS_REGION") == "" {
+		log.Fatal("RELEASE_TABLE and AWS_REGION are required")
+	}
+	cfg, err := config.LoadDefaultConfig(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	aws := release.AWS{Config: cfg}
+	runtime := release.Runtime{
+		Store: release.NewStore(dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) { o.BaseEndpoint = nil }), table),
+		Auth:  aws, Provider: aws, Now: time.Now,
+	}
+	switch mode {
+	case "admission":
+		lambda.Start(runtime.Submit)
+	case "", "worker":
+		if project == "" {
+			log.Fatal("PROJECT is required in worker mode")
+		}
+		lambda.Start(runtime.Wake(project))
+	default:
+		log.Fatal("invalid JAWS_RELEASE_MODE")
+	}
+}
+
+func preparePolicy(args []string, out io.Writer) error {
+	set := flag.NewFlagSet("prepare-policy", flag.ContinueOnError)
+	reviewFile := set.String("review", "", "Core enrollment-review.json")
+	bindingsFile := set.String("bindings", "", "private owner-controlled runtime bindings JSON")
+	if err := set.Parse(args); err != nil {
+		return err
+	}
+	if *reviewFile == "" || *bindingsFile == "" || set.NArg() != 0 {
+		return fmt.Errorf("usage: jaws-worker prepare-policy --review FILE --bindings FILE")
+	}
+	var review release.Review
+	var bindings release.Bindings
+	for _, input := range []struct {
+		path  string
+		value any
+	}{{*reviewFile, &review}, {*bindingsFile, &bindings}} {
+		data, err := os.ReadFile(input.path)
+		if err != nil {
+			return err
+		}
+		if err := release.Decode(data, input.value); err != nil {
+			return fmt.Errorf("read %s: %w", input.path, err)
+		}
+	}
+	policies, err := release.Compile(review, bindings)
+	if err != nil {
+		return err
+	}
+	var items []map[string]map[string]string
+	for _, p := range policies {
+		i, err := p.Item()
+		if err != nil {
+			return err
+		}
+		items = append(items, i)
+	}
+	return json.NewEncoder(out).Encode(items)
+}

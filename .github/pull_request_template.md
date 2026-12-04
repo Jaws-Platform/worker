@@ -1,6 +1,6 @@
 <!--
 Title: one Conventional Commit header with one of this repository's scopes,
-for example `feat(controller): wake due project workers`. It becomes the squash commit
+for example `feat(runtime): admit governed releases`. It becomes the squash commit
 on main, so write the line you want to read in `git log`.
 
 Fill in every section. Write "n/a" rather than deleting one.

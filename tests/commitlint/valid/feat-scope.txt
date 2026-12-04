@@ -1,1 +1,1 @@
-feat(controller): wake due project workers after restart
+feat(runtime): admit governed releases

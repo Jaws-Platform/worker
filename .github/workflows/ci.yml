@@ -61,8 +61,8 @@ jobs:
       - name: Unit test the local rules and the scopes, and check the fixture messages
         run: npm test
 
-  beacon-tests:
-    name: beacon-tests
+  worker-tests:
+    name: worker-tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -71,5 +71,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the controller image and run unit and restart acceptance tests
-        run: make test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.25.x'
+      - name: Run the Lambda handlers against DynamoDB Local and the controlled target
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          container="$(docker run --rm -d -p 127.0.0.1::8000 \
+            amazon/dynamodb-local@sha256:d89f8fcc6b1a39cb35976c248ed42a28c66ae00dc043099210f5571e42648ab4 \
+            -jar DynamoDBLocal.jar -inMemory -sharedDb)"
+          trap 'docker stop "$container" >/dev/null' EXIT
+          endpoint="http://$(docker port "$container" 8000/tcp)"
+          for attempt in {1..20}; do
+            if curl --max-time 1 -s -o /dev/null "$endpoint"; then break; fi
+            sleep 1
+          done
+          export JAWS_DYNAMODB_LOCAL="$endpoint"
+          make check-go test GO_TEST_FLAGS="-race -count=1"
+      - name: Build the Linux amd64 Lambda image
+        run: make image

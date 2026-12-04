@@ -1,0 +1,64 @@
+{
+  "repositories": {
+    "forecast": {
+      "provider": "gitlab",
+      "verification_role": "arn:aws:iam::111111111111:role/verify-forecast-ci",
+      "repository_id": "815021",
+      "subject": "project_path:engineering/ml/forecast-service:ref_type:branch:ref:main"
+    }
+  },
+  "image_sources": {
+    "forecast-images": "111111111111.dkr.ecr.us-east-1.amazonaws.com/forecast/images"
+  },
+  "targets": {
+    "222222222222": {
+      "forecast-api": {
+        "region": "us-east-1",
+        "instance_id": "i-0123456789abcdef0",
+        "deployment_role": "arn:aws:iam::222222222222:role/forecast-api-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-east-1:222222222222:document/forecast-api-observe",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-east-1:222222222222:document/forecast-api-apply",
+          "version": "1",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    },
+    "333333333333": {
+      "forecast-api": {
+        "region": "us-east-1",
+        "instance_id": "i-0123456789abcdef1",
+        "deployment_role": "arn:aws:iam::333333333333:role/forecast-api-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-east-1:333333333333:document/forecast-api-observe",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-east-1:333333333333:document/forecast-api-apply",
+          "version": "1",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "forecast-status": {
+        "region": "us-east-1",
+        "instance_id": "i-0123456789abcdef2",
+        "deployment_role": "arn:aws:iam::333333333333:role/forecast-status-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-east-1:333333333333:document/forecast-status-observe",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-east-1:333333333333:document/forecast-status-apply",
+          "version": "1",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  }
+}
