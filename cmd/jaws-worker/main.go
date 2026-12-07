@@ -28,6 +28,12 @@ func main() {
 		}
 		return
 	}
+	if os.Getenv("JAWS_WORKER_MODE") == "private-api-paused" {
+		if err := startPausedWorker(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	table, project, mode := os.Getenv("RELEASE_TABLE"), os.Getenv("PROJECT"), os.Getenv("JAWS_RELEASE_MODE")
 	if table == "" || os.Getenv("AWS_REGION") == "" {
 		log.Fatal("RELEASE_TABLE and AWS_REGION are required")

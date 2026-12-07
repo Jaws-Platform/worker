@@ -20,3 +20,13 @@ docker run --rm -p 127.0.0.1:8000:8000 \
 JAWS_DYNAMODB_LOCAL=http://127.0.0.1:8000 make test GO_TEST_FLAGS="-race -count=1 -v"
 make image
 ```
+
+## Paused Beacon API Worker
+
+Set `JAWS_WORKER_MODE=private-api-paused` and
+`BEACON_DISPATCH_ENABLED=false` with the enrolled project and private
+`BEACON_URL`. This mode uses the Lambda role to sign a project-scoped
+status request to the versioned API. It returns `dispatch_paused` and
+has no claim, report, or provider call path.
+
+Use `make image IMAGE_ARCH=arm64` for the paired Tooling installation.
