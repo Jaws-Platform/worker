@@ -1,4 +1,5 @@
 IMAGE ?= jaws-worker:local
+IMAGE_ARCH ?= amd64
 GO_TEST_FLAGS ?=
 
 .PHONY: test check-go image
@@ -13,5 +14,5 @@ check-go:
 
 image:
 	mkdir -p .build
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o .build/bootstrap ./cmd/jaws-worker
-	docker build --platform linux/amd64 --provenance=false --sbom=false -t "$(IMAGE)" .
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(IMAGE_ARCH) go build -trimpath -o .build/bootstrap ./cmd/jaws-worker
+	docker build --platform linux/$(IMAGE_ARCH) --provenance=false --sbom=false -t "$(IMAGE)" .

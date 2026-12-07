@@ -92,3 +92,6 @@ jobs:
           make check-go test GO_TEST_FLAGS="-race -count=1"
       - name: Build the Linux amd64 Lambda image
         run: make image
+
+      - name: Build the Linux ARM64 paused Worker image
+        run: make image IMAGE_ARCH=arm64 IMAGE=jaws-worker:private-ci
