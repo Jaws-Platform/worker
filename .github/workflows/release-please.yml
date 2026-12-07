@@ -39,3 +39,39 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  worker-image:
+    name: publish tagged ARM64 Tooling worker
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.25.x'
+      - name: Build the single-platform OCI archive and image digest receipt
+        run: |
+          set -euo pipefail
+          mkdir -p .build dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o .build/bootstrap ./cmd/jaws-worker
+          docker buildx create --driver docker-container --use
+          archive=dist/jaws-worker-linux-arm64.oci.tar
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
+            --output "type=oci,dest=$archive" .
+          digest=$(tar -xOf "$archive" index.json |
+            jq -er '.manifests | select(length == 1) | .[0] | select(.mediaType == "application/vnd.oci.image.manifest.v1+json") | .digest')
+          printf '%s  %s\n' "$digest" "${archive##*/}" > dist/oci-manifests.txt
+          (cd dist && sha256sum -- *.oci.tar > SHA256SUMS)
+      - name: Attach the Worker image archive to the source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" dist/*
