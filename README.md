@@ -30,3 +30,20 @@ status request to the versioned API. It returns `dispatch_paused` and
 has no claim, report, or provider call path.
 
 Use `make image IMAGE_ARCH=arm64` for the paired Tooling installation.
+
+### Private one-operation qualification
+
+Set `JAWS_WORKER_MODE=private-api-canary` with the same private endpoint and
+`BEACON_DISPATCH_ENABLED=false`. Bind the run, unqualified Worker function ARN,
+target function ARN, target alias, explicitly scoped provider role and the KMS
+issuer's base64-encoded DER SubjectPublicKeyInfo with the `JAWS_CANARY_*` inputs
+documented by Tooling. Publish the Worker version while concurrency is zero
+and configure Beacon to invoke that exact numbered version.
+
+A canary invocation claims the one authorized operation through Beacon, verifies
+the RSA signature and the exact invoked Worker version, then assumes the
+configured provider role. The Worker reads the current alias revision and the
+numbered candidate version's code hash before issuing one conditional
+`UpdateAlias` call. AWS SDK retries are disabled. An uncertain result leaves
+the operation held for independent reconciliation. Successful reports include
+the Worker invocation ID, the AWS provider request ID and the new alias revision.
