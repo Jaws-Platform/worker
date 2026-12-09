@@ -57,6 +57,7 @@ func startPausedWorker() error {
 	if !privateProject.MatchString(project) {
 		return errors.New("PROJECT must be a valid project label")
 	}
+	canary := os.Getenv("JAWS_WORKER_MODE") == "private-api-canary"
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		return err
@@ -72,6 +73,9 @@ func startPausedWorker() error {
 		Timeout:       8 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+	if canary {
+		return startCanaryWorker(w, cfg)
+	}
 	lambda.Start(w.observe)
 	return nil
 }
