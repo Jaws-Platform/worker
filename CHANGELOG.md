@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jaws-Platform/worker/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* **runtime:** execute one authorized private canary action ([10996d0](https://github.com/Jaws-Platform/worker/commit/10996d0ea9b8af5a9bb60251abd34344907f1b7c))
+
 ## [0.2.0](https://github.com/Jaws-Platform/worker/compare/v0.1.0...v0.2.0) (2026-12-07)
 
 
