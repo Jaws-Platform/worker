@@ -198,11 +198,8 @@ func (w promotionWorker) advance(ctx context.Context, c promotionClaim, a promot
 	if c.ExecutionID == "" {
 		startCtx, cancel := context.WithDeadline(ctx, gate)
 		defer cancel()
-		client, err := w.cloud.OpenPromotion(startCtx, binding, a.ApprovalID, "")
-		if err != nil {
-			return r, err
-		}
-		r.ExecutionID, err = client.Start(startCtx, c.ClientToken, params)
+		var err error
+		r.ExecutionID, err = release.StartPromotionExecution(startCtx, w.cloud, binding, a.ApprovalID, c.ClientToken, params)
 		return r, err
 	}
 	client, err := w.cloud.OpenPromotion(ctx, binding, a.ApprovalID, c.ExecutionID)
