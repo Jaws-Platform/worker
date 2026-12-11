@@ -99,7 +99,7 @@ func (a rehearsedAutomation) Stop(context.Context, string) error {
 	return nil
 }
 
-func promotionFixture(t *testing.T, provider *rehearsal) (promotionWorker, promotionApproval, ed25519.PrivateKey) {
+func promotionFixture(t *testing.T, provider *rehearsal, policy ...bool) (promotionWorker, promotionApproval, ed25519.PrivateKey) {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -112,6 +112,10 @@ func promotionFixture(t *testing.T, provider *rehearsal) (promotionWorker, promo
 	binding := promotionBinding{OperationID: promotionOperation, Digest: promotionImage, HeldPolicyDigest: recoveryImage,
 		PolicyDigest: promotionImage, StrengthEvidenceDigest: recoveryImage, RecoveryDigest: recoveryImage,
 		OwnerPublicKey: base64.StdEncoding.EncodeToString(public), Forward: forward, Recovery: recovery}
+	if len(policy) > 0 && policy[0] {
+		binding.PolicyEvidenceDigest = binding.StrengthEvidenceDigest
+		binding.StrengthEvidenceDigest = ""
+	}
 	raw, _ := json.Marshal(binding)
 	worker, err := preparePromotion(pausedWorker{project: "weather", region: "us-east-1",
 		creds: credentials.NewStaticCredentialsProvider("fixture", "fixture", "")}, raw, provider)
@@ -121,7 +125,7 @@ func promotionFixture(t *testing.T, provider *rehearsal) (promotionWorker, promo
 	now := time.Now().UTC().Truncate(time.Second)
 	provider.startTime = now
 	return worker, promotionApproval{Project: "weather", OperationID: promotionOperation, ApprovalID: approvalID,
-		Digest: promotionImage, HeldPolicyDigest: recoveryImage, ExecutionBindingDigest: worker.sha, StrengthEvidenceDigest: recoveryImage,
+		Digest: promotionImage, HeldPolicyDigest: recoveryImage, ExecutionBindingDigest: worker.sha, StrengthEvidenceDigest: binding.StrengthEvidenceDigest, PolicyEvidenceDigest: binding.PolicyEvidenceDigest,
 		ApprovedAt: now.Add(-time.Minute), ExecuteBefore: now.Add(time.Minute), RecoverBefore: now.Add(2 * time.Minute)}, private
 }
 
@@ -135,16 +139,16 @@ func signedPromotionClaim(a promotionApproval, key ed25519.PrivateKey) promotion
 
 func TestPromotionWorkerHTTPRehearsal(t *testing.T) {
 	for _, scenario := range []struct {
-		name                            string
-		loseReply, fail, omit, tampered bool
+		name                                    string
+		loseReply, fail, omit, tampered, policy bool
 	}{
-		{name: "accepted"}, {name: "failed and restored", loseReply: true, fail: true},
+		{name: "accepted with strength evidence"}, {name: "accepted with policy evidence", policy: true}, {name: "failed and restored", loseReply: true, fail: true},
 		{name: "missing archive proof restored", omit: true}, {name: "tampered", tampered: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			provider := &rehearsal{oldRunning: true, lostReply: scenario.loseReply, forwardFails: scenario.fail,
 				omitEvidence: scenario.omit, started: make(map[string]string)}
-			worker, approval, key := promotionFixture(t, provider)
+			worker, approval, key := promotionFixture(t, provider, scenario.policy)
 			claim := signedPromotionClaim(approval, key)
 			if scenario.tampered {
 				claim.Envelope.Signature = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
