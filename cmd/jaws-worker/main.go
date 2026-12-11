@@ -28,7 +28,7 @@ func main() {
 		}
 		return
 	}
-	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-api-paused" || mode == "private-api-canary" {
+	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-api-paused" || mode == "private-api-canary" || mode == "private-api-ssm" {
 		if err := startPausedWorker(); err != nil {
 			log.Fatal(err)
 		}

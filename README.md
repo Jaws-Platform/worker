@@ -47,3 +47,22 @@ numbered candidate version's code hash before issuing one conditional
 `UpdateAlias` call. AWS SDK retries are disabled. An uncertain result leaves
 the operation held for independent reconciliation. Successful reports include
 the Worker invocation ID, the AWS provider request ID and the new alias revision.
+
+### Private SSM qualification
+
+Use `JAWS_WORKER_MODE=private-api-ssm` with the project, private Beacon URL,
+and general dispatch disabled. Tooling constructs `JAWS_SSM_BINDING` from the
+project, deployment, policy revision, workload account, exact source ECR
+repository, unqualified Worker ARN and IAM role ID, and the enrolled EC2
+instance and deployment role. Pin all three account-owned SSM documents
+(Observe, Apply and offline Smoke) by ARN, numeric version and AWS SHA-256.
+
+Stage the Worker at zero concurrency. After reviewing its exact image and
+binding, configure Beacon to invoke the published numeric version and grant the
+Worker access to the project's private claim and report endpoints and the
+exact deployment role. That role's session permits Run Command only for the
+three documents on the enrolled instance. The Worker first verifies a retained
+offline predecessor, then issues Apply once. If a response is lost, later
+wakes inspect the original attempt. The Worker reports completion only after
+the exact candidate and running revision pass the pinned offline Smoke
+document with networking disabled.

@@ -231,40 +231,49 @@ func (w canaryWorker) dispatch(ctx context.Context, grant canaryGrant) (string, 
 }
 
 func (w pausedWorker) canaryPOST(ctx context.Context, operationID, action string, fields map[string]string, destination *canaryEnvelope) error {
-	// Marshal strings once and sign the exact HTTP bytes Beacon will receive.
-	body, err := json.Marshal(fields)
+	status, value, err := w.privatePOST(ctx, operationID, "canary/"+action, fields)
 	if err != nil {
 		return err
 	}
-	path := w.baseURL + "/v1/projects/" + w.project + "/operations/" + operationID + "/canary/" + action
+	if destination == nil && status == http.StatusNoContent {
+		return nil
+	}
+	if destination != nil && status == http.StatusOK && json.Unmarshal(value, destination) == nil {
+		return nil
+	}
+	return fmt.Errorf("Beacon canary %s returned HTTP %d", action, status)
+}
+
+func (w pausedWorker) privatePOST(ctx context.Context, operationID, action string, fields any) (int, []byte, error) {
+	// Sign the exact HTTP bytes Beacon will receive.
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return 0, nil, err
+	}
+	path := w.baseURL + "/v1/projects/" + w.project + "/operations/" + operationID + "/" + action
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	credentials, err := w.creds.Retrieve(ctx)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	digest := sha256.Sum256(body)
 	if err := v4.NewSigner().SignHTTP(ctx, credentials, req, hex.EncodeToString(digest[:]), "execute-api", w.region, time.Now()); err != nil {
-		return err
+		return 0, nil, err
 	}
 	// No GetBody or idempotency headers are supplied, preventing client-side POST replay.
 	req.GetBody = nil
 	response, err := w.client.Do(req)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer response.Body.Close()
-	if destination == nil && response.StatusCode == http.StatusNoContent {
-		return nil
+	value, err := io.ReadAll(io.LimitReader(response.Body, 16385))
+	if err != nil || len(value) > 16384 {
+		return 0, nil, errors.New("invalid Beacon response body")
 	}
-	if destination != nil && response.StatusCode == http.StatusOK {
-		value, err := io.ReadAll(io.LimitReader(response.Body, 16385))
-		if err == nil && len(value) <= 16384 && json.Unmarshal(value, destination) == nil {
-			return nil
-		}
-	}
-	return fmt.Errorf("Beacon canary %s returned HTTP %d", action, response.StatusCode)
+	return response.StatusCode, value, nil
 }
