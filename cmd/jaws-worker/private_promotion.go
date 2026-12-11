@@ -28,7 +28,8 @@ type promotionBinding struct {
 	Digest                 string                    `json:"digest"`
 	HeldPolicyDigest       string                    `json:"held_policy_digest"`
 	PolicyDigest           string                    `json:"policy_digest"`
-	StrengthEvidenceDigest string                    `json:"strength_evidence_digest"`
+	StrengthEvidenceDigest string                    `json:"strength_evidence_digest,omitempty"`
+	PolicyEvidenceDigest   string                    `json:"policy_evidence_digest,omitempty"`
 	RecoveryDigest         string                    `json:"recovery_digest"`
 	OwnerPublicKey         string                    `json:"owner_public_key"`
 	Forward                release.AutomationBinding `json:"forward"`
@@ -42,7 +43,8 @@ type promotionApproval struct {
 	Digest                 string    `json:"digest"`
 	HeldPolicyDigest       string    `json:"held_policy_digest"`
 	ExecutionBindingDigest string    `json:"execution_binding_digest"`
-	StrengthEvidenceDigest string    `json:"strength_evidence_digest"`
+	StrengthEvidenceDigest string    `json:"strength_evidence_digest,omitempty"`
+	PolicyEvidenceDigest   string    `json:"policy_evidence_digest,omitempty"`
 	ApprovedAt             time.Time `json:"approved_at"`
 	ExecuteBefore          time.Time `json:"execute_before"`
 	RecoverBefore          time.Time `json:"recover_before"`
@@ -79,11 +81,16 @@ type promotionWorker struct {
 	now     func() time.Time
 }
 
+func validPromotionEvidence(policy, strength string) bool {
+	return (strength == "" && promotionDigest.MatchString(policy)) ||
+		(policy == "" && promotionDigest.MatchString(strength))
+}
+
 func preparePromotion(api pausedWorker, config []byte, provider release.PromotionProvider) (promotionWorker, error) {
 	var b promotionBinding
 	if len(config) > 3500 || release.Decode(config, &b) != nil || !release.PromotionUUID.MatchString(b.OperationID) ||
 		!promotionDigest.MatchString(b.Digest) || !promotionDigest.MatchString(b.HeldPolicyDigest) ||
-		!promotionDigest.MatchString(b.PolicyDigest) || !promotionDigest.MatchString(b.StrengthEvidenceDigest) ||
+		!promotionDigest.MatchString(b.PolicyDigest) || !validPromotionEvidence(b.PolicyEvidenceDigest, b.StrengthEvidenceDigest) ||
 		!promotionDigest.MatchString(b.RecoveryDigest) || b.Forward.Validate() != nil || b.Recovery.Validate() != nil ||
 		(b.Forward.Account == b.Recovery.Account && b.Forward.Region == b.Recovery.Region && b.Forward.Name == b.Recovery.Name) {
 		return promotionWorker{}, errors.New("invalid protected promotion binding")
@@ -132,7 +139,8 @@ func (w promotionWorker) authorize(c promotionClaim, operation string) (promotio
 	}
 	if a.Project != w.api.project || a.OperationID != operation || a.Digest != w.binding.Digest ||
 		a.HeldPolicyDigest != w.binding.HeldPolicyDigest || a.ExecutionBindingDigest != w.sha ||
-		a.StrengthEvidenceDigest != w.binding.StrengthEvidenceDigest || !release.PromotionUUID.MatchString(a.ApprovalID) ||
+		a.StrengthEvidenceDigest != w.binding.StrengthEvidenceDigest || a.PolicyEvidenceDigest != w.binding.PolicyEvidenceDigest ||
+		!release.PromotionUUID.MatchString(a.ApprovalID) ||
 		c.Version < 1 || (c.Phase != "forward" && c.Phase != "recovery") || c.ClientToken != phaseToken(a.ApprovalID, c.Phase) ||
 		(c.ExecutionID != "" && !release.PromotionUUID.MatchString(c.ExecutionID)) ||
 		(c.Phase == "forward" && c.ForwardExecutionID != "") || (c.Phase == "recovery" && !release.PromotionUUID.MatchString(c.ForwardExecutionID)) ||
@@ -183,7 +191,12 @@ func (w promotionWorker) advance(ctx context.Context, c promotionClaim, a promot
 	params := map[string][]string{
 		"AutomationAssumeRole": {binding.ServiceRole}, "JawsAttempt": {a.ApprovalID}, "JawsOperation": {a.OperationID},
 		"JawsImageDigest": {a.Digest}, "JawsPolicyDigest": {w.binding.PolicyDigest}, "JawsDeadline": {gate.UTC().Format(time.RFC3339Nano)},
-		"JawsStrengthEvidenceDigest": {a.StrengthEvidenceDigest}, "JawsExpectedDigest": {expected},
+		"JawsExpectedDigest": {expected},
+	}
+	if a.PolicyEvidenceDigest != "" {
+		params["JawsPolicyEvidenceDigest"] = []string{a.PolicyEvidenceDigest}
+	} else {
+		params["JawsStrengthEvidenceDigest"] = []string{a.StrengthEvidenceDigest}
 	}
 	if c.Phase == "recovery" {
 		params["JawsForwardExecution"] = []string{c.ForwardExecutionID}

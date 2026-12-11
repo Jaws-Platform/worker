@@ -73,17 +73,21 @@ Run a numbered Lambda version in `private-api-promotion` mode with
 `BEACON_DISPATCH_ENABLED=false`. Set `BEACON_PROMOTION_BINDING` to the
 owner-controlled JSON for one held operation. The binding includes
 `operation_id`, `digest`, `held_policy_digest`, `policy_digest`,
-`strength_evidence_digest`, `recovery_digest`, base64 Ed25519
+one policy evidence digest, `recovery_digest`, base64 Ed25519
 `owner_public_key`, and `forward` and `recovery` documents. Each document
 binds `account`, `region`, `role`, `service_role`, `name`, numeric
 `version`, raw `sha256`, and a map of approved non-secret `parameters`.
 Use an empty map when the document needs only platform parameters.
+The binding and signed approval use the same evidence field and digest.
+Use `policy_evidence_digest` to pass `JawsPolicyEvidenceDigest`.
+Existing strength-gated bindings use `strength_evidence_digest` to pass
+`JawsStrengthEvidenceDigest`. Each binding uses exactly one evidence field.
 
 The signed approval binds the held intent and the SHA-256 of those exact
 configuration bytes to a forward window and a later recovery deadline. The
 Worker verifies it before assuming the role. Each runbook receives
 `AutomationAssumeRole`, `JawsAttempt`, `JawsOperation`, `JawsImageDigest`,
-`JawsPolicyDigest`, `JawsExpectedDigest`, `JawsStrengthEvidenceDigest`
+`JawsPolicyDigest`, `JawsExpectedDigest` and the selected evidence parameter
 and `JawsDeadline`. Recovery also receives `JawsForwardExecution`. Define
 these as strings. The runbooks must check the window before effects,
 reconcile any in-flight host commands, verify the inactive target’s fence,
