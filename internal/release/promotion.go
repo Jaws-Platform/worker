@@ -71,6 +71,32 @@ type PromotionProvider interface {
 	OpenPromotion(context.Context, AutomationBinding, string, string) (PromotionAutomation, error)
 }
 
+// StartPromotionExecution uses the same client token on every wake. When a
+// tagged replay loses its acknowledgement, Systems Manager can return a
+// duplicate-tag error. A separately scoped, tagged read of the exact token
+// must prove the runbook and every input before it can recover the ID.
+func StartPromotionExecution(ctx context.Context, provider PromotionProvider, binding AutomationBinding, approval, token string, parameters map[string][]string) (string, error) {
+	if !PromotionUUID.MatchString(token) {
+		return "", errors.New("invalid Automation client token")
+	}
+	starter, err := provider.OpenPromotion(ctx, binding, approval, "")
+	if err != nil {
+		return "", err
+	}
+	id, err := starter.Start(ctx, token, parameters)
+	if err == nil {
+		return id, nil
+	}
+	reader, readErr := provider.OpenPromotion(ctx, binding, approval, token)
+	if readErr != nil {
+		return "", err
+	}
+	if _, readErr = reader.Inspect(ctx, token, parameters); readErr != nil {
+		return "", err
+	}
+	return token, nil
+}
+
 type promotionSSM interface {
 	DescribeDocument(context.Context, *ssm.DescribeDocumentInput, ...func(*ssm.Options)) (*ssm.DescribeDocumentOutput, error)
 	StartAutomationExecution(context.Context, *ssm.StartAutomationExecutionInput, ...func(*ssm.Options)) (*ssm.StartAutomationExecutionOutput, error)
@@ -91,7 +117,10 @@ func promotionSessionPolicy(b AutomationBinding, approval, execution string) str
 	executions := base + "automation-execution/*"
 	statements := []map[string]any{
 		{"Effect": "Allow", "Action": "ssm:DescribeDocument", "Resource": doc},
-		{"Effect": "Allow", "Action": "ssm:StartAutomationExecution", "Resource": []string{doc, definition, executions}, "Condition": requestTags},
+		// Systems Manager checks the named document before request tags are
+		// available. Restrict start to the enrolled document and restrict the
+		// dependent tagging call separately.
+		{"Effect": "Allow", "Action": "ssm:StartAutomationExecution", "Resource": []string{doc, definition, executions}},
 		{"Effect": "Allow", "Action": "ssm:AddTagsToResource", "Resource": executions, "Condition": requestTags},
 		{"Effect": "Allow", "Action": "iam:PassRole", "Resource": b.ServiceRole,
 			"Condition": map[string]any{"StringEquals": map[string]string{"iam:PassedToService": "ssm.amazonaws.com"}}},

@@ -71,6 +71,13 @@ func (a rehearsedAutomation) Start(_ context.Context, token string, params map[s
 }
 
 func (a rehearsedAutomation) Inspect(_ context.Context, id string, _ map[string][]string) (release.PromotionExecution, error) {
+	exists := false
+	for _, execution := range a.started {
+		exists = exists || execution == id
+	}
+	if !exists {
+		return release.PromotionExecution{}, errors.New("fixture execution ID not found")
+	}
 	observed := promotionImage
 	if id == recoveryID {
 		observed = recoveryImage
