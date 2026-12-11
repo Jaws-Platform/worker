@@ -76,6 +76,8 @@ func startPausedWorker() error {
 	switch mode {
 	case "private-api-canary":
 		return startCanaryWorker(w, cfg)
+	case "private-api-promotion":
+		return startPromotionWorker(w, cfg)
 	case "private-api-ssm":
 		return startSSMWorker(w, cfg)
 	}
