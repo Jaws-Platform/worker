@@ -66,3 +66,40 @@ offline predecessor, then issues Apply once. If a response is lost, later
 wakes inspect the original attempt. The Worker reports completion only after
 the exact candidate and running revision pass the pinned offline Smoke
 document with networking disabled.
+
+### Governed promotion execution
+
+Run a numbered Lambda version in `private-api-promotion` mode with
+`BEACON_DISPATCH_ENABLED=false`. Set `BEACON_PROMOTION_BINDING` to the
+owner-controlled JSON for one held operation. The binding includes
+`operation_id`, `digest`, `held_policy_digest`, `policy_digest`,
+`strength_evidence_digest`, `recovery_digest`, base64 Ed25519
+`owner_public_key`, and `forward` and `recovery` documents. Each document
+binds `account`, `region`, `role`, `service_role`, `name`, numeric
+`version`, raw `sha256`, and a map of approved non-secret `parameters`.
+Use an empty map when the document needs only platform parameters.
+
+The signed approval binds the held intent and the SHA-256 of those exact
+configuration bytes to a forward window and a later recovery deadline. The
+Worker verifies it before assuming the role. Each runbook receives
+`AutomationAssumeRole`, `JawsAttempt`, `JawsOperation`, `JawsImageDigest`,
+`JawsPolicyDigest`, `JawsExpectedDigest`, `JawsStrengthEvidenceDigest`
+and `JawsDeadline`. Recovery also receives `JawsForwardExecution`. Define
+these as strings. The runbooks must check the window before effects,
+reconcile any in-flight host commands, verify the inactive target’s fence,
+and preserve records before enabling the other target.
+
+A passing runbook produces single-valued outputs `JawsReceipt.EvidenceDigest`
+(SHA-256), `JawsReceipt.ObservedDigest` (equal to `JawsExpectedDigest`),
+`JawsReceipt.OtherTargetFenced`, `JawsReceipt.ArchiveReadbackVerified`, and
+`JawsReceipt.SingleHealthyTarget`. The last three outputs must be `true`.
+The verified receipt digest refers to the independent workload evidence.
+A forward success without the required receipt follows the failed-forward
+recovery path once AWS has confirmed the execution is terminal.
+
+The execution account’s deployer must protect numeric runbook versions from
+deletion or replacement, authorize the start role only for the reviewed
+documents and their exact service roles, and scope the service roles to the
+enrolled workload effects. The Worker applies a further session policy
+for each start and each known execution read or cancellation. Review live
+IAM effects and the runbooks separately from the Worker’s controller logic.
