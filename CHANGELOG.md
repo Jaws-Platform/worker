@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/Jaws-Platform/worker/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **runtime:** execute pinned promotion and recovery runbooks ([#11](https://github.com/Jaws-Platform/worker/issues/11)) ([03d3f3c](https://github.com/Jaws-Platform/worker/commit/03d3f3c4bc4020038515a9a6ad16c1d73dc8d7c0))
+
+
+### Bug Fixes
+
+* **runtime:** reconcile tagged automation start replies ([#13](https://github.com/Jaws-Platform/worker/issues/13)) ([c7aa27d](https://github.com/Jaws-Platform/worker/commit/c7aa27dbcb088593cd094cb63535c84cb9b5251a))
+
 ## [0.4.0](https://github.com/Jaws-Platform/worker/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 
