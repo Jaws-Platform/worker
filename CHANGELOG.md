@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/Jaws-Platform/worker/compare/v0.5.0...v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **runtime:** pass verified policy evidence to promotion runbooks ([#14](https://github.com/Jaws-Platform/worker/issues/14)) ([32a2ad6](https://github.com/Jaws-Platform/worker/commit/32a2ad6134a370c2f59b5fc9e7878ad2f6bcebb9))
+
 ## [0.5.0](https://github.com/Jaws-Platform/worker/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 
