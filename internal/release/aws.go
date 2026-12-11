@@ -83,6 +83,10 @@ func assumedARN(account, role, session string) string {
 }
 
 func (a AWS) Open(ctx context.Context, step Stage) (DeploymentTarget, error) {
+	return a.open(ctx, step, nil)
+}
+
+func (a AWS) open(ctx context.Context, step Stage, smoke *Document) (*ssmTarget, error) {
 	t := step.Target
 	if !t.valid(step.Account) {
 		return nil, errors.New("invalid deployment binding")
@@ -92,10 +96,14 @@ func (a AWS) Open(ctx context.Context, step Stage) (DeploymentTarget, error) {
 	instance := "arn:aws:ec2:" + t.Region + ":" + step.Account + ":instance/" + t.Instance
 	// Even a broader workload role can run only the reviewed documents on the
 	// bound EC2 instance in this session.
+	resources := fmt.Sprintf("%q,%q,%q", t.Observe.ARN, t.Apply.ARN, instance)
+	if smoke != nil {
+		resources += fmt.Sprintf(",%q", smoke.ARN)
+	}
 	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[
-	  {"Effect":"Allow","Action":"ssm:SendCommand","Resource":[%q,%q,%q]},
+	  {"Effect":"Allow","Action":"ssm:SendCommand","Resource":[%s]},
 	  {"Effect":"Allow","Action":"ssm:GetCommandInvocation","Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":%q}}}
-	]}`, t.Observe.ARN, t.Apply.ARN, instance, t.Region)
+	]}`, resources, t.Region)
 	const session = "jaws-release-target"
 	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient(cfg), t.Role, func(o *stscreds.AssumeRoleOptions) {
 		o.RoleSessionName = session
@@ -110,12 +118,13 @@ func (a AWS) Open(ctx context.Context, step Stage) (DeploymentTarget, error) {
 		return nil, errors.New("authenticated account or role does not match the reviewed target")
 	}
 	client := ssm.NewFromConfig(cfg, func(o *ssm.Options) { o.BaseEndpoint = nil })
-	return &ssmTarget{client: client, binding: t}, nil
+	return &ssmTarget{client: client, binding: t, smoke: smoke}, nil
 }
 
 type ssmTarget struct {
 	client  *ssm.Client
 	binding Target
+	smoke   *Document
 }
 
 func (t *ssmTarget) send(ctx context.Context, doc Document, attempt string, params map[string][]string) (string, error) {
@@ -153,6 +162,14 @@ func (t *ssmTarget) Observe(ctx context.Context, attempt string) (TargetRevision
 	if err != nil {
 		return TargetRevision{}, err
 	}
+	out, err := t.await(ctx, t.binding.Observe, id)
+	if err != nil {
+		return TargetRevision{}, err
+	}
+	return t.decodeObservation(out)
+}
+
+func (t *ssmTarget) await(ctx context.Context, doc Document, id string) (*ssm.GetCommandInvocationOutput, error) {
 	for {
 		out, err := t.client.GetCommandInvocation(ctx, &ssm.GetCommandInvocationInput{
 			CommandId: aws.String(id), InstanceId: aws.String(t.binding.Instance),
@@ -160,32 +177,34 @@ func (t *ssmTarget) Observe(ctx context.Context, attempt string) (TargetRevision
 		if err != nil {
 			var pending *ssmtypes.InvocationDoesNotExist
 			if !errors.As(err, &pending) {
-				return TargetRevision{}, err
+				return nil, err
 			}
 		} else {
 			switch out.Status {
-			case ssmtypes.CommandInvocationStatusSuccess:
-				return t.decodeObservation(out, id)
-			case ssmtypes.CommandInvocationStatusPending, ssmtypes.CommandInvocationStatusInProgress, ssmtypes.CommandInvocationStatusDelayed:
+			case ssmtypes.CommandInvocationStatusPending, ssmtypes.CommandInvocationStatusInProgress,
+				ssmtypes.CommandInvocationStatusDelayed, ssmtypes.CommandInvocationStatusCancelling:
 			default:
-				return TargetRevision{}, errors.New("target observation did not succeed")
+				if aws.ToString(out.CommandId) != id || aws.ToString(out.InstanceId) != t.binding.Instance ||
+					aws.ToString(out.DocumentVersion) != doc.Version {
+					return nil, errors.New("unexpected SSM command receipt")
+				}
+				if out.Status == ssmtypes.CommandInvocationStatusSuccess && out.ResponseCode == 0 {
+					return out, nil
+				}
+				return out, errors.New("SSM command did not succeed")
 			}
 		}
 		timer := time.NewTimer(time.Second)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return TargetRevision{}, ctx.Err()
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
 	}
 }
 
-func (t *ssmTarget) decodeObservation(out *ssm.GetCommandInvocationOutput, id string) (TargetRevision, error) {
-	if out.ResponseCode != 0 || aws.ToString(out.CommandId) != id || aws.ToString(out.InstanceId) != t.binding.Instance ||
-		aws.ToString(out.DocumentVersion) != t.binding.Observe.Version {
-		return TargetRevision{}, errors.New("unexpected observation command receipt")
-	}
+func (t *ssmTarget) decodeObservation(out *ssm.GetCommandInvocationOutput) (TargetRevision, error) {
 	var result TargetRevision
 	raw := aws.ToString(out.StandardOutputContent)
 	if len(raw) > 4096 || Decode([]byte(raw), &result) != nil ||
