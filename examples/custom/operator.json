@@ -1,0 +1,18 @@
+{
+  "region": "us-east-1",
+  "subnet_ids": ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+  "security_group_ids": ["sg-0123456789abcdef0"],
+  "cluster_name": "platform-operations",
+  "service_name": "release-scheduler",
+  "table_name": "release-records",
+  "task_execution_role_name": "scheduler-image-reader",
+  "beacon_role_name": "release-coordinator",
+  "beacon_image": "public.ecr.aws/example-vendor/beacon@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "worker_image": "444444444444.dkr.ecr.us-east-1.amazonaws.com/platform/release-worker@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "projects": {
+    "atlas-api": {
+      "function_name": "atlas-api-release-worker",
+      "role_name": "atlas-api-release-reader"
+    }
+  }
+}

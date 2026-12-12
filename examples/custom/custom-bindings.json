@@ -1,0 +1,99 @@
+{
+  "repositories": {
+    "atlas-api": {
+      "verification_role": "arn:aws:iam::111111111111:role/verify-weather",
+      "subject": "repo:example/atlas-api:ref:refs/heads/main",
+      "repository_id": "172650"
+    }
+  },
+  "image_sources": {
+    "atlas-ecr": "111111111111.dkr.ecr.us-east-1.amazonaws.com/weather/api"
+  },
+  "targets": {
+    "222222222222": {
+      "api": {
+        "region": "us-west-2",
+        "instance_id": "i-22222222222222220",
+        "deployment_role": "arn:aws:iam::222222222222:role/weather-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-west-2:222222222222:document/observe-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-west-2:222222222222:document/apply-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "333333333333": {
+      "api": {
+        "region": "us-west-2",
+        "instance_id": "i-33333333333333330",
+        "deployment_role": "arn:aws:iam::333333333333:role/weather-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-west-2:333333333333:document/observe-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-west-2:333333333333:document/apply-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "444444444444": {
+      "api": {
+        "region": "us-west-2",
+        "instance_id": "i-44444444444444440",
+        "deployment_role": "arn:aws:iam::444444444444:role/weather-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-west-2:444444444444:document/observe-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-west-2:444444444444:document/apply-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "555555555555": {
+      "api": {
+        "region": "us-west-2",
+        "instance_id": "i-55555555555555550",
+        "deployment_role": "arn:aws:iam::555555555555:role/weather-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-west-2:555555555555:document/observe-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-west-2:555555555555:document/apply-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "666666666666": {
+      "api": {
+        "region": "us-west-2",
+        "instance_id": "i-66666666666666660",
+        "deployment_role": "arn:aws:iam::666666666666:role/weather-release",
+        "observe_document": {
+          "arn": "arn:aws:ssm:us-west-2:666666666666:document/observe-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "apply_document": {
+          "arn": "arn:aws:ssm:us-west-2:666666666666:document/apply-weather",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@
 
 ## Prepare the reviewed policy
 
-Run Core v0.9.0 `service prepare-tooling` against the owner-controlled platform. Supply the private worker image URI by digest and keep the generated `enrollment-review.json` in the owner workspace. Bind every reviewed repository, image source alias and physical account/service tuple in a private runtime bindings file. From a Worker checkout, compile the bindings and full ordered routes into DynamoDB items.
+Run a compatible Core build `service prepare-tooling` against the owner-controlled platform. Supply the private worker image URI by digest and keep the generated `enrollment-review.json` in the owner workspace. Bind every reviewed repository, image source alias and physical account/service tuple in a private runtime bindings file. From a Worker checkout, compile the bindings and full ordered routes into DynamoDB items.
 
 ```sh
 umask 077
@@ -11,7 +11,11 @@ go run ./cmd/jaws-worker prepare-policy \
   --bindings "$runtime_bindings" > "$private_dir/policy-items.json"
 ```
 
-The bindings document has three maps. Key `repositories` by project and supply `verification_role`, `repository_id` and `subject` for each project. Set `provider` to `github` (the default) or `gitlab`. Bind the repository's immutable numeric ID and an exact protected branch or GitHub deployment environment to a Tooling IAM OIDC role with no application permissions. Typical subjects are `repo:example-org/forecast:ref:refs/heads/main` for GitHub and `project_path:engineering/ml/forecast-service:ref_type:branch:ref:main` for GitLab. Register the provider and the `sts.amazonaws.com` audience in Tooling and restrict trust to the exact subject and repository ID where the provider exposes both as IAM conditions. Admission verifies the token through STS, checks the immutable repository ID and requires the signed protected-branch claim for GitLab. It then uses its own execution role to write the release. [GitHub OIDC role trust](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html) · [GitLab ID token claims](https://docs.gitlab.com/ci/secrets/id_token_authentication/)
+For Contract 0.16.0, Core includes the contract version, restricted account IDs, the regional placement and each project's filtered `environment_order`. The route must be a distinct forward subsequence. A missing version keeps the original dev, stage and prod ordering and forbids a final stage named stage. Unknown versions fail. A supplied region must match every service binding.
+
+The compiler and policy loader enforce these constraints. Every wake checks the admission against the complete stored deployment, revision and policy hash. Drain old work or retain its pinned policy and readers. Never edit the active policy to resume an old release.
+
+The bindings document has three maps and an optional `verified_management_account_id` from the trusted organization binding. That ID adds a destination exclusion. Key `repositories` by project and supply `verification_role`, `repository_id` and `subject` for each project. Set `provider` to `github` (the default) or `gitlab`. Bind the repository's immutable numeric ID and an exact protected branch or GitHub deployment environment to a Tooling IAM OIDC role with no application permissions. Typical subjects are `repo:example-org/forecast:ref:refs/heads/main` for GitHub and `project_path:engineering/ml/forecast-service:ref_type:branch:ref:main` for GitLab. Register the provider and the `sts.amazonaws.com` audience in Tooling and restrict trust to the exact subject and repository ID where the provider exposes both as IAM conditions. Admission verifies the token through STS, checks the immutable repository ID and requires the signed protected-branch claim for GitLab. It then uses its own execution role to write the release. [GitHub OIDC role trust](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-idp_oidc.html) · [GitLab ID token claims](https://docs.gitlab.com/ci/secrets/id_token_authentication/)
 
 Key `image_sources` by reviewed source alias and supply the exact private ECR repository URI for each source. Key `targets` by physical account ID, then by reviewed service name. Each target has `region`, `instance_id`, `deployment_role`, `observe_document` and `apply_document`. Each document binding has its exact SSM `arn`, numeric string `version` and lowercase hexadecimal `sha256` document hash. [Fictional bindings](../examples/bindings.json)
 
@@ -57,3 +61,18 @@ The owner installs the service and verifies that EC2 and Systems Manager identif
 Apply takes String parameters `Attempt`, `ExpectedRevision` and `Image`. The host must serialize mutations, compare the current revision to `ExpectedRevision`, and retain a durable receipt keyed by attempt. For the same attempt and image, return the existing result or reconcile the in-flight attempt. Reject conflicting inputs and stale predecessors before changing the service. Pull the exact digest and finish the workload's drain or fencing and readiness checks before recording the new revision. A delayed duplicate command can arrive after a later revision becomes active, so retain the attempt receipt and compare the predecessor even if the earlier SSM call returned an error.
 
 The acceptance fixture exercises this target protocol with a controlled target. Provisioning the customer agent, its documents, repository access and workload-specific drain and recovery belongs to customer installation.
+
+## Rehearse a custom route
+
+Use a compatible Core binary and the Contract 0.16.0 examples. The following rehearsal expects `JAWS_DYNAMODB_LOCAL` to point to an isolated, loopback DynamoDB Local instance. The operator and target bindings use fictional weather service identities. The acceptance test substitutes a fixture authorizer and local STS and SSM transports. Do not install these items.
+
+```sh
+scratch=$(mktemp -d)
+jaws-core service prepare-tooling --platform "$CONTRACT/examples/custom/platform.hcl" \
+  --operator examples/custom/operator.json --out "$scratch/tooling"
+go run ./cmd/jaws-worker prepare-policy --review "$scratch/tooling/enrollment-review.json" \
+  --bindings examples/custom/custom-bindings.json > "$scratch/items.json"
+JAWS_CUSTOM_POLICY_ITEMS="$scratch/items.json" go test -v -count=1 ./internal/release -run '^TestPreparedCustomRelease$'
+```
+
+Expect a hold after omega and another before zeta. The test supplies each gate receipt and checks for exactly one deployment per target with an unchanged digest.

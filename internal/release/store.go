@@ -117,6 +117,9 @@ func (s *Store) get(ctx context.Context, project, id string) (item, error) {
 }
 
 func (p Policy) Item() (map[string]map[string]string, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
