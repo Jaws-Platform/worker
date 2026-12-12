@@ -75,3 +75,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" dist/*
+
+  public-images:
+    name: publish the release image to ECR Public
+    needs: [release-please, worker-image]
+    if: ${{ !cancelled() && needs.worker-image.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/public-images.yml
+    with:
+      release_tag: ${{ needs.release-please.outputs.tag_name }}
