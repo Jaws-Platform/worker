@@ -40,17 +40,21 @@ var (
 
 // Review is the release enrollment emitted by Core's prepare-tooling command.
 type Review struct {
-	Status         string                   `json:"status"`
-	PolicyRevision string                   `json:"policy_revision"`
-	ToolingAccount string                   `json:"tooling_account"`
-	Projects       map[string]reviewProject `json:"projects"`
+	ContractVersion    string                   `json:"contract_version,omitempty"`
+	RestrictedAccounts []string                 `json:"restricted_accounts,omitempty"`
+	Status             string                   `json:"status"`
+	PolicyRevision     string                   `json:"policy_revision"`
+	ToolingAccount     string                   `json:"tooling_account"`
+	Projects           map[string]reviewProject `json:"projects"`
 }
 
 type reviewProject struct {
-	Repository   string                      `json:"repository"`
-	NamePrefix   string                      `json:"name_prefix,omitempty"`
-	ImageSources []string                    `json:"image_sources"`
-	Deployments  map[string]reviewDeployment `json:"deployments"`
+	Region           string                      `json:"region,omitempty"`
+	EnvironmentOrder []string                    `json:"environment_order,omitempty"`
+	Repository       string                      `json:"repository"`
+	NamePrefix       string                      `json:"name_prefix,omitempty"`
+	ImageSources     []string                    `json:"image_sources"`
+	Deployments      map[string]reviewDeployment `json:"deployments"`
 }
 
 type reviewDeployment struct {
@@ -77,6 +81,7 @@ type Gate struct {
 // Bindings is owner-supplied runtime configuration. Its physical identities
 // are resolved against the entire reviewed enrollment before policy is emitted.
 type Bindings struct {
+	ManagementID string                       `json:"verified_management_account_id,omitempty"`
 	Repositories map[string]CI                `json:"repositories"`
 	ImageSources map[string]string            `json:"image_sources"`
 	Targets      map[string]map[string]Target `json:"targets"`
@@ -104,13 +109,17 @@ type Document struct {
 }
 
 type Policy struct {
-	Project        string                `json:"project"`
-	Repository     string                `json:"repository"`
-	PolicyRevision string                `json:"policy_revision"`
-	ToolingAccount string                `json:"tooling_account"`
-	CI             CI                    `json:"ci"`
-	ImageSources   []string              `json:"image_sources"`
-	Deployments    map[string]Deployment `json:"deployments"`
+	Region             string                `json:"region,omitempty"`
+	EnvironmentOrder   []string              `json:"environment_order,omitempty"`
+	ContractVersion    string                `json:"contract_version,omitempty"`
+	RestrictedAccounts []string              `json:"restricted_accounts,omitempty"`
+	Project            string                `json:"project"`
+	Repository         string                `json:"repository"`
+	PolicyRevision     string                `json:"policy_revision"`
+	ToolingAccount     string                `json:"tooling_account"`
+	CI                 CI                    `json:"ci"`
+	ImageSources       []string              `json:"image_sources"`
+	Deployments        map[string]Deployment `json:"deployments"`
 }
 
 type Deployment struct {
@@ -149,13 +158,23 @@ func Compile(review Review, bindings Bindings) ([]Policy, error) {
 	usedHosts := make(map[[2]string]bool)
 	hostServices := make(map[[3]string]string)
 	accountStages := make(map[string]string)
+	aliases := map[string]string{}
+	accounts := map[string]string{}
 	var policies []Policy
 	for _, project := range slices.Sorted(maps.Keys(review.Projects)) {
 		entry := review.Projects[project]
 		p := Policy{
+			ContractVersion: review.ContractVersion, RestrictedAccounts: slices.Clone(review.RestrictedAccounts),
+			Region: entry.Region, EnvironmentOrder: slices.Clone(entry.EnvironmentOrder),
 			Project: project, Repository: entry.Repository, CI: bindings.Repositories[project],
 			PolicyRevision: review.PolicyRevision, ToolingAccount: review.ToolingAccount,
 			Deployments: make(map[string]Deployment),
+		}
+		if bindings.ManagementID != "" {
+			if !accountID.MatchString(bindings.ManagementID) || bindings.ManagementID == review.ToolingAccount {
+				return nil, errors.New("invalid protected management identity")
+			}
+			p.RestrictedAccounts = append(p.RestrictedAccounts, bindings.ManagementID)
 		}
 		for _, source := range entry.ImageSources {
 			usedImages[source] = true
@@ -167,6 +186,13 @@ func Compile(review Review, bindings Bindings) ([]Policy, error) {
 			for _, step := range deploy.Stages {
 				if previous := accountStages[step.Account]; previous != "" && previous != step.Stage {
 					return nil, fmt.Errorf("workload account %s has conflicting stage bindings", step.Account)
+				}
+				if review.ContractVersion == "0.16.0" {
+					if !policyName.MatchString(step.Alias) || (aliases[step.Account] != "" && aliases[step.Account] != step.Alias) || (accounts[step.Alias] != "" && accounts[step.Alias] != step.Account) {
+						return nil, errors.New("inconsistent physical account alias in reviewed stages")
+					}
+					aliases[step.Account] = step.Alias
+					accounts[step.Alias] = step.Account
 				}
 				accountStages[step.Account] = step.Stage
 				target := bindings.Targets[step.Account][deploy.Service]
@@ -221,15 +247,52 @@ func (p Policy) validate() error {
 		}
 	}
 	order := map[string]int{"dev": 1, "stage": 2, "prod": 3}
+	switch p.ContractVersion {
+	case "":
+		if p.EnvironmentOrder != nil {
+			return errors.New("an unversioned policy cannot set environment order")
+		}
+	case "0.16.0":
+		if !regionName.MatchString(p.Region) || len(p.EnvironmentOrder) == 0 {
+			return errors.New("reviewed region and environment order are required")
+		}
+		order = map[string]int{}
+		for i, name := range p.EnvironmentOrder {
+			if !policyName.MatchString(name) || order[name] != 0 {
+				return errors.New("invalid or repeated reviewed environment")
+			}
+			order[name] = i + 1
+		}
+	default:
+		return fmt.Errorf("unsupported contract version %q", p.ContractVersion)
+	}
+	for _, id := range p.RestrictedAccounts {
+		if !accountID.MatchString(id) {
+			return errors.New("invalid restricted account")
+		}
+	}
+	stages := map[string]string{}
+	byAccount := map[string]string{}
 	for name, d := range p.Deployments {
 		if !policyName.MatchString(name) || !policyName.MatchString(d.Pipeline) || !policyName.MatchString(d.Service) ||
-			len(d.Route) == 0 || d.Route[len(d.Route)-1].Stage == "stage" {
+			len(d.Route) == 0 || (p.ContractVersion == "" && d.Route[len(d.Route)-1].Stage == "stage") {
 			return fmt.Errorf("deployment %s needs a named service and complete route", name)
 		}
 		last := 0
 		prerequisites := 0
 		accounts := make(map[string]bool)
 		for _, step := range d.Route {
+			if step.Account == p.ToolingAccount || slices.Contains(p.RestrictedAccounts, step.Account) ||
+				p.Region != "" && step.Target.Region != p.Region {
+				return fmt.Errorf("deployment %s has a protected account or region mismatch", name)
+			}
+			if p.ContractVersion != "" {
+				if prev := stages[step.Stage]; prev != "" && prev != step.Account || byAccount[step.Account] != "" && byAccount[step.Account] != step.Stage {
+					return errors.New("inconsistent reviewed environment binding")
+				}
+				stages[step.Stage] = step.Account
+				byAccount[step.Account] = step.Stage
+			}
 			if order[step.Stage] <= last || accounts[step.Account] || step.Alias == "" || !step.Target.valid(step.Account) {
 				return fmt.Errorf("deployment %s has an invalid %s account or target binding", name, step.Stage)
 			}
