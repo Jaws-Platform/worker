@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/Jaws-Platform/worker/compare/v0.7.1...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* **runtime:** verify versioned GPU checkpoint and model artifacts ([24ba6ec](https://github.com/Jaws-Platform/worker/commit/24ba6ec21c2ce725ed8a7ddacdb4945416c33134))
+
 ## [0.7.1](https://github.com/Jaws-Platform/worker/compare/v0.7.0...v0.7.1) (2026-12-13)
 
 
