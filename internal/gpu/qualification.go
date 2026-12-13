@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -29,7 +30,7 @@ func (e QualificationEvidence) Verify(p api.Policy, r api.Receipt, ref api.Objec
 	}
 	for _, j := range []Job{first, last} {
 		attempt := j.Request.Attempt
-		if j.State != "succeeded" || !j.Drained || !j.WriterFenced || j.LoadFailed || j.Contradictory ||
+		if j.State != "succeeded" || !j.Drained || !j.WriterFenced || j.LoadFailed || j.Contradictory || j.NeverStarted ||
 			j.Started < attempt.Created || j.Stopped < j.Started || j.Stopped > now || j.Stopped-j.Started > attempt.Reserved ||
 			j.Stopped > attempt.Cutoff || j.Model != nil || j.Request.Outputs != "" {
 			return pass, errors.New("invalid qualification termination")
@@ -57,4 +58,35 @@ func (e QualificationEvidence) Matches(p api.Pass) bool {
 		slices.Contains(a.Checkpoints, p.Checkpoint) && b.FirstStep == p.Next && b.Negative && b.CleanScratch &&
 		a.Drained && b.Drained && a.WriterFenced && b.WriterFenced && a.State == "succeeded" && b.State == "succeeded" &&
 		a.Started > 0 && a.Stopped >= a.Started && a.Stopped <= b.Started && b.Stopped >= b.Started && b.Stopped <= p.Completed
+}
+
+// The current policy has verified the signature and its scope. Reconcile
+// both jobs with the independent admission and the exact checkpoint again.
+// An expired historical spend grant does not invalidate a completed test.
+func (w Runtime) verifyQualification(ctx context.Context, proof api.Pass) error {
+	var original api.Receipt
+	if !w.archived(proof.Operation, 1, "submit", &original) || !original.Consistent() ||
+		original.ID != proof.Operation || !original.Plan.Qualification() || original.Plan.Binding.Project != w.Project {
+		return errors.New("missing qualification admission")
+	}
+	scope := api.Policy{Binding: original.Plan.Binding, TestProfile: original.Plan.Profile}
+	if scope.Scope() != proof.Scope {
+		return errors.New("qualification scope changed")
+	}
+	raw, err := w.read(ctx, proof.Evidence, original.CheckpointPrefix(2))
+	var ev QualificationEvidence
+	if err != nil || api.Decode(raw, &ev) != nil || !ev.Matches(proof) {
+		return errors.New("unverified restore evidence")
+	}
+	for _, job := range []Job{ev.Reference, ev.Restore} {
+		if job.LoadFailed || job.Contradictory || job.NeverStarted || !reflect.DeepEqual(original.Launch(job.Request.Attempt), job.Request) {
+			return errors.New("inconsistent qualification job")
+		}
+	}
+	cp, err := w.selectCheckpoint(ctx, original, 1, []api.Object{proof.Checkpoint})
+	want := ev.Restore.Request.Attempt.Restore
+	if err != nil || cp == nil || want == nil || *cp != *want || cp.Step+1 != proof.Next {
+		return errors.New("unverifiable qualification checkpoint")
+	}
+	return nil
 }

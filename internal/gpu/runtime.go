@@ -169,10 +169,8 @@ func (w Runtime) prepare(ctx context.Context, r api.Receipt, a api.Attempt, req 
 	}
 	if !r.Plan.Qualification() {
 		v := r.Plan
-		rawEvidence, err := w.read(ctx, v.Proof.Evidence, v.Binding.Scratch+"/"+v.Proof.Operation+"/2/")
-		var ev QualificationEvidence
-		if err != nil || api.Decode(rawEvidence, &ev) != nil || !ev.Matches(*v.Proof) {
-			return errors.New("unverified restore evidence")
+		if err := w.verifyQualification(ctx, *v.Proof); err != nil {
+			return err
 		}
 		raw, err := w.read(ctx, *v.Manifest, v.Dataset.Dataset+"/")
 		if err != nil {
