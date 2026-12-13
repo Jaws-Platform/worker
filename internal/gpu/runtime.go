@@ -18,32 +18,33 @@ import (
 type Provider interface {
 	Store
 	Profile(context.Context, api.Request) (api.Profile, error)
-	Stage(context.Context, api.Receipt, api.Attempt) error
-	Consume(context.Context, api.Request) error
-	Submit(context.Context, api.Request) (string, error)
+	PutInputs(context.Context, string, []byte) (api.Object, error)
+	Describe(context.Context, string) (Job, error)
+	Submit(context.Context, api.Request, api.Object) (string, error)
+	LoadCheck(context.Context, api.Result) error
 	Find(context.Context, string, string) ([]Job, string, error)
 	Stop(context.Context, string, bool) error
 	Attest(context.Context, api.Receipt, api.Attempt, Job) (api.Pass, error)
 }
 
 type Job struct {
-	ID                                   string
-	Request                              api.Request
-	State, Host, Reason, LossHost        string
-	Started, Stopped, LossAt, Progress   int64
-	Drained, WriterFenced, Contradictory bool
-	Checkpoints                          []api.Object
-	Model                                *api.Object
-	Reference, Restored                  string
-	FirstStep                            int64
-	LoadFailed                           bool
+	ID                                                 string
+	Input                                              api.Object
+	Negative, CleanScratch                             bool
+	Request                                            api.Request
+	State, Host, Reason, LossHost                      string
+	Started, Stopped, LossAt, Progress                 int64
+	Drained, WriterFenced, Contradictory, NeverStarted bool
+	Checkpoints                                        []api.Object
+	Model                                              *api.Object
+	Reference, Restored                                string
+	FirstStep                                          int64
+	LoadFailed                                         bool
 }
 
 type Runtime struct {
-	Project  string
-	Root     []byte
-	Policy   func(context.Context) (api.Enrollment, error)
-	Now      func() time.Time
+	Project string
+	Workload
 	Beacon   Client
 	Provider Provider
 }
@@ -72,8 +73,27 @@ func (w Runtime) Wake(ctx context.Context, project, id string) error {
 	m := api.Report{Confirm: api.Confirm{Token: c.Token, Version: c.Version}, Ordinal: a.Ordinal, State: "uncertain"}
 	switch c.Action {
 	case "send":
+		var previous *Job
+		if a.Predecessor != "" {
+			prior, err := w.Provider.Describe(ctx, a.Predecessor)
+			if err != nil {
+				return err
+			}
+			if _, err = w.permit(prior.Request); err != nil {
+				return err
+			}
+			previous = &prior
+		}
 		if err := w.prepare(ctx, r, a, req); err != nil {
 			return err
+		}
+		input, err := w.Provider.PutInputs(ctx, req.Recovery+"inputs.json", api.Bytes(r.Inputs(a)))
+		if err != nil {
+			return err
+		}
+		raw, err := w.read(ctx, input, req.Recovery)
+		if err != nil || api.Sum(raw) != req.Inputs {
+			return errors.New("staged launch mismatch")
 		}
 		var permit api.Confirm
 		if err := w.Beacon.Call(ctx, project, id, "confirm", m.Confirm, &permit); err != nil {
@@ -86,14 +106,17 @@ func (w Runtime) Wake(ctx context.Context, project, id string) error {
 		if err := w.authorized(ctx, r, a); err != nil {
 			return err
 		}
-		if err := w.Provider.Consume(ctx, req); err != nil {
+		if err := w.Consume(ctx, c, permit, input, previous); err != nil {
 			return err
 		}
-		if w.Now().Unix() >= c.Lease {
+		if w.Now().Unix() >= c.Lease || w.cancelled(id) {
 			return errors.New("lease ended before submission")
 		}
-		provider, err := w.Provider.Submit(ctx, req)
+		provider, err := w.Provider.Submit(ctx, req, input)
 		if err == nil && provider != "" {
+			if err := w.Bind(req, provider); err != nil {
+				return err
+			}
 			m.Provider = provider
 			m.State = "queued"
 		}
@@ -103,6 +126,10 @@ func (w Runtime) Wake(ctx context.Context, project, id string) error {
 			return err
 		}
 		if job != nil {
+			x, err := w.permit(req)
+			if err != nil || x.Staged != job.Input || w.Bind(req, job.ID) != nil {
+				return errors.New("unverified provider identity")
+			}
 			if err = w.observe(ctx, c, *job, &m); err != nil {
 				return err
 			}
@@ -133,13 +160,19 @@ func (w Runtime) prepare(ctx context.Context, r api.Receipt, a api.Attempt, req 
 	if err != nil {
 		return err
 	}
+	// Retry ceilings are policy, never a Batch override.
+	if actual.Retries != nil && req.Profile.Retries != nil && *actual.Retries > *req.Profile.Retries {
+		actual.Retries = req.Profile.Retries
+	}
 	if !reflect.DeepEqual(actual, req.Profile) {
 		return errors.New("queue or definition drift")
 	}
 	if !r.Plan.Qualification() {
 		v := r.Plan
-		if _, err := w.read(ctx, v.Proof.Evidence, v.Binding.Scratch+"/"+v.Proof.Operation+"/2/"); err != nil {
-			return err
+		rawEvidence, err := w.read(ctx, v.Proof.Evidence, v.Binding.Scratch+"/"+v.Proof.Operation+"/2/")
+		var ev QualificationEvidence
+		if err != nil || api.Decode(rawEvidence, &ev) != nil || !ev.Matches(*v.Proof) {
+			return errors.New("unverified restore evidence")
 		}
 		raw, err := w.read(ctx, *v.Manifest, v.Dataset.Dataset+"/")
 		if err != nil {
@@ -158,7 +191,7 @@ func (w Runtime) prepare(ctx context.Context, r api.Receipt, a api.Attempt, req 
 			return errors.New("checkpoint changed before launch")
 		}
 	}
-	return w.Provider.Stage(ctx, r, a)
+	return nil
 }
 
 func (w Runtime) unique(ctx context.Context, req api.Request, bound string) (*Job, error) {
@@ -193,6 +226,9 @@ func (w Runtime) unique(ctx context.Context, req api.Request, bound string) (*Jo
 func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report) error {
 	r := c.Receipt
 	a := c.Attempt
+	confirmation := m.Confirm
+	*m = j.facts()
+	m.Confirm = confirmation
 	m.Provider = j.ID
 	m.Started = j.Started
 	m.Host = j.Host
@@ -200,12 +236,12 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 	m.State = j.State
 	switch j.State {
 	case "queued", "starting", "running":
-		stop := c.Action == "stop" || w.Now().Unix() >= a.Cutoff
+		stop := c.Action == "stop" || w.cancelled(r.ID) || w.Now().Unix() >= a.Cutoff
 		if j.State == "running" {
 			if j.Started == 0 || j.Host == "" {
 				return errors.New("unresolved running interval")
 			}
-			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || j.LoadFailed
+			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || w.Now().Unix() >= a.Cutoff-r.Plan.Binding.Margin || j.LoadFailed
 			if a.Restore != nil && (j.Restored != a.Restore.Manifest.SHA256 || j.FirstStep != a.Restore.Step+1) {
 				stop = true
 			}
@@ -221,7 +257,7 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 	default:
 		return errors.New("unrecognized Batch state")
 	}
-	if !j.Drained || !j.WriterFenced || j.Stopped < j.Started || j.Stopped == 0 || j.Started > 0 && j.Host == "" {
+	if !j.Drained || !j.WriterFenced || (j.Started == 0) != j.NeverStarted || j.Stopped < j.Started || j.Stopped == 0 || j.Started > 0 && j.Host == "" {
 		m.State = "draining"
 		if j.State == "succeeded" && j.Stopped > 0 {
 			m.State = "verifying"
@@ -241,17 +277,11 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 		return nil
 	}
 	if j.State == "failed" {
-		cause := "spot_reclaimed"
-		if r.Plan.Profile.Market == "on-demand" {
-			cause = "host_lost"
-		}
-		m.CapacityLoss = !r.Plan.Qualification() && j.Reason == cause && !j.Contradictory && j.Started > 0 && j.LossHost == j.Host && j.LossAt >= j.Started && j.LossAt <= j.Stopped
+		m.CapacityLoss = m.CapacityFailure(r.Plan)
 		if m.CapacityLoss {
-			cp, err := w.selectCheckpoint(ctx, r, a.Ordinal, j.Checkpoints)
+			cp, err := w.recovery(ctx, r, a, j.Checkpoints)
 			if err == nil {
 				m.Checkpoint = cp
-			} else {
-				m.Failure = "no_verified_checkpoint"
 			}
 		}
 		return nil
@@ -265,7 +295,7 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 			m.Reference = j.Reference
 			m.Checkpoint = cp
 		} else {
-			if j.Host == a.HostA {
+			if j.Host == a.HostA || !j.Negative || !j.CleanScratch || j.Reference != a.Reference {
 				return nil
 			}
 			proof, err := w.Provider.Attest(ctx, r, a, j)
@@ -274,6 +304,17 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 			}
 			e, err := w.Policy(ctx)
 			if err != nil || e.Verify(w.Root) != nil || e.Policy.VerifyPass(&proof, w.Now().Unix()) != nil || proof.Operation != r.ID {
+				return nil
+			}
+			raw, err := w.read(ctx, proof.Evidence, r.CheckpointPrefix(2))
+			var ev QualificationEvidence
+			if err != nil || api.Decode(raw, &ev) != nil || !reflect.DeepEqual(ev.Restore, j) {
+				return nil
+			}
+			expected, err := ev.Verify(e.Policy, r, proof.Evidence, proof.Completed)
+			observed := proof
+			observed.Signature = nil
+			if err != nil || !reflect.DeepEqual(expected, observed) {
 				return nil
 			}
 			m.Proof = &proof
@@ -301,6 +342,9 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 		if err = w.verifyParts(ctx, r, a.Ordinal, strings.TrimSuffix(r.OutputPrefix(a.Ordinal), "/"), r.Plan.Binding.Trainer.Results, *j.Model, data.Parts); err != nil {
 			return nil
 		}
+		if w.Provider.LoadCheck(ctx, result) != nil {
+			return nil
+		}
 		m.Model = j.Model
 		m.Parts = data.Parts
 	}
@@ -309,10 +353,13 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 }
 
 func (w Runtime) read(ctx context.Context, o api.Object, prefix string) ([]byte, error) {
+	return readManifest(ctx, w.Provider, o, prefix)
+}
+func readManifest(ctx context.Context, store Store, o api.Object, prefix string) ([]byte, error) {
 	if !o.Valid(prefix) || o.Bytes > 8<<20 {
 		return nil, ErrIncomplete
 	}
-	f, err := w.Provider.OpenVersion(ctx, o.Key, o.Version)
+	f, err := store.OpenVersion(ctx, o.Key, o.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -369,6 +416,12 @@ func (w Runtime) selectCheckpoint(ctx context.Context, r api.Receipt, n int, obj
 		if !r.Provenance(data) || data.Format != b.Trainer.Format {
 			continue
 		}
+		if api.Inventory(data.Parts, b.Trainer.State, fmt.Sprintf("%s%d/", r.CheckpointPrefix(data.Ordinal), data.Step)) != nil {
+			if len(data.Parts) < len(b.Trainer.State) {
+				continue
+			}
+			return nil, ErrConflict
+		}
 		m := parsed(r, data.Ordinal, o, data.Parts)
 		m.Sequence = uint64(data.Step)
 		list = append(list, m)
@@ -380,4 +433,34 @@ func (w Runtime) selectCheckpoint(ctx context.Context, r api.Receipt, n int, obj
 	}
 	cp := byHash[m.Digest]
 	return &cp, nil
+}
+
+// A failed replacement need not publish a new checkpoint. Re-verify the
+// immutable predecessor from the claim, never trust a trainer to list an
+// earlier writer's objects or choose its own lineage.
+func (w Runtime) recovery(ctx context.Context, r api.Receipt, a api.Attempt, objects []api.Object) (*api.Checkpoint, error) {
+	prior := a.Restore
+	parent := ""
+	if prior != nil {
+		parent = prior.Manifest.SHA256
+	}
+	var candidates []api.Object
+	for _, obj := range objects {
+		if !obj.Valid(r.CheckpointPrefix(a.Ordinal)) {
+			return nil, ErrConflict
+		}
+		raw, err := w.read(ctx, obj, r.CheckpointPrefix(a.Ordinal))
+		if err != nil {
+			return nil, err
+		}
+		var m api.Manifest
+		if api.Decode(raw, &m) != nil || m.Ordinal != a.Ordinal || m.Parent != parent || prior != nil && m.Step <= prior.Step {
+			return nil, ErrConflict
+		}
+		candidates = append(candidates, obj)
+	}
+	if prior != nil {
+		candidates = append(candidates, prior.Manifest)
+	}
+	return w.selectCheckpoint(ctx, r, a.Ordinal, candidates)
 }
