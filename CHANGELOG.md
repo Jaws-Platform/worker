@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/Jaws-Platform/worker/compare/v0.8.0...v0.9.0) (2026-12-13)
+
+
+### Features
+
+* **runtime:** leave the offline smoke verdict to the host ([#24](https://github.com/Jaws-Platform/worker/issues/24)) ([e7b2c1a](https://github.com/Jaws-Platform/worker/commit/e7b2c1a2da7b26701b92ddd07197973ef6cf54b4))
+
 ## [0.8.0](https://github.com/Jaws-Platform/worker/compare/v0.7.1...v0.8.0) (2026-12-13)
 
 
