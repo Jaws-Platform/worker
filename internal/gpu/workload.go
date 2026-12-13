@@ -31,6 +31,10 @@ func (w Workload) cancelled(id string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
+func (w Workload) fenced(r api.Receipt, now int64) bool {
+	return w.cancelled(r.ID) || !api.DispatchAllowed(w.Journal, w.Root, r.Plan.Binding, now)
+}
+
 func (w Workload) checkedPolicy(ctx context.Context) (api.Policy, error) {
 	e, err := w.Policy(ctx)
 	if err != nil {
@@ -92,7 +96,7 @@ func (w Workload) Consume(ctx context.Context, c api.Claim, confirmation api.Con
 	if _, err = p.Start(r, a, now); err != nil {
 		return err
 	}
-	if now >= c.Lease || w.cancelled(r.ID) {
+	if now >= c.Lease || w.fenced(r, now) {
 		return errors.New("expired or cancelled launch")
 	}
 	return w.Journal.Create("send/"+req.Correlation, api.Bytes(Permit{r, a, input}))
@@ -137,7 +141,7 @@ func (w Workload) Start(ctx context.Context, store Store, j Job) (api.Inputs, Su
 	if j.Started < x.Attempt.Created || j.Started > now {
 		return api.Inputs{}, supervisor, errors.New("invalid running interval")
 	}
-	stop, err := Startup(w.Root, e, x.Receipt, x.Attempt, req, true, w.cancelled(req.Operation), now)
+	stop, err := Startup(w.Root, e, x.Receipt, x.Attempt, req, true, w.fenced(x.Receipt, now), now)
 	stop = min(stop, j.Started+x.Attempt.Timeout)
 	if err != nil || stop-now < x.Receipt.Plan.Binding.Minimum {
 		return api.Inputs{}, supervisor, errors.New("startup denied")
@@ -148,16 +152,17 @@ func (w Workload) Start(ctx context.Context, store Store, j Job) (api.Inputs, Su
 	if err = w.Journal.Create("start/"+req.Correlation, api.Bytes(struct {
 		ID, Host    string
 		Start, Stop int64
-	}{j.ID, j.Host, j.Started, stop})); err != nil || w.cancelled(req.Operation) {
+	}{j.ID, j.Host, j.Started, stop})); err != nil || w.fenced(x.Receipt, w.Now().Unix()) {
 		return api.Inputs{}, supervisor, errors.New("startup already consumed or revoked")
 	}
-	supervisor = Supervisor{receipt: x.Receipt, attempt: x.Attempt, Operation: req.Operation, ID: j.ID, Started: j.Started, StopAt: stop}
+	supervisor = Supervisor{guard: w, receipt: x.Receipt, attempt: x.Attempt, Operation: req.Operation, ID: j.ID, Started: j.Started, StopAt: stop}
 	return inputs, supervisor, nil
 }
 
 // Supervisor has only a stop capability. A trusted timer calls Tick even
 // during a controller or Worker outage and repeats until shutdown is observed.
 type Supervisor struct {
+	guard           Workload
 	receipt         api.Receipt
 	attempt         api.Attempt
 	Operation, ID   string
@@ -165,7 +170,8 @@ type Supervisor struct {
 }
 
 func (s Supervisor) Tick(w Workload, elapsed int64, terminate func(string) error) error {
-	if MustStop(w.Now().Unix(), s.Started, elapsed, s.StopAt, w.cancelled(s.Operation)) {
+	now := w.Now().Unix()
+	if MustStop(now, s.Started, elapsed, s.StopAt, w.fenced(s.receipt, now)) {
 		return terminate(s.ID)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	api "github.com/Jaws-Platform/contract/gpu"
@@ -39,12 +40,27 @@ func (s Supervisor) Write(role, key string, raw []byte, put func(bucket, role, k
 	t := r.Plan.Binding.Trainer
 	relative := strings.TrimPrefix(key, recovery)
 	folder, leaf, ok := strings.Cut(relative, "/")
-	checkpoint := strings.HasPrefix(key, recovery) && ok && folder != "" && leaf != "" &&
+	seq, err := strconv.ParseInt(folder, 10, 64)
+	checkpoint := strings.HasPrefix(key, recovery) && ok && err == nil && seq > 0 && strconv.FormatInt(seq, 10) == folder &&
+		leaf != "" && !strings.Contains(leaf, "/") &&
 		(t.State[role] > 0 && leaf != "manifest.json" || role == "checkpoint" && leaf == "manifest.json")
 	candidate := output != "" && strings.HasPrefix(key, output) &&
 		(t.Results[role] > 0 && key != output+"manifest.json" || role == "model-manifest" && key == output+"manifest.json")
 	if r.ID == "" || !api.Path(key) || !api.Label.MatchString(role) || !checkpoint && !candidate || len(raw) == 0 {
 		return empty, errors.New("write outside workload grant")
+	}
+	if s.guard.Now == nil || s.guard.Journal == nil {
+		return empty, errors.New("missing write guard")
+	}
+	now := s.guard.Now().Unix()
+	if now < s.Started || now >= s.StopAt || s.guard.fenced(r, now) {
+		return empty, errors.New("writer fenced")
+	}
+	// Consume the key across all processes before transport. A lost response
+	// cannot authorize an overwrite. The object adapter must also enforce a
+	// conditional create against writers outside this installation.
+	if err := s.guard.Journal.Create("write/"+r.Plan.Binding.Bucket+"/"+key, []byte(api.Sum(raw))); err != nil {
+		return empty, errors.New("write authorization unavailable or already used")
 	}
 	o := put(r.Plan.Binding.Bucket, role, key, raw)
 	if !o.Valid(key) || o.Key != key || o.Role != role || o.SHA256 != api.Sum(raw) || o.Bytes != int64(len(raw)) {

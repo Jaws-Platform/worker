@@ -109,7 +109,7 @@ func (w Runtime) Wake(ctx context.Context, project, id string) error {
 		if err := w.Consume(ctx, c, permit, input, previous); err != nil {
 			return err
 		}
-		if w.Now().Unix() >= c.Lease || w.cancelled(id) {
+		if now := w.Now().Unix(); now >= c.Lease || w.fenced(r, now) {
 			return errors.New("lease ended before submission")
 		}
 		provider, err := w.Provider.Submit(ctx, req, input)
@@ -236,7 +236,7 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 	m.State = j.State
 	switch j.State {
 	case "queued", "starting", "running":
-		stop := c.Action == "stop" || w.cancelled(r.ID) || w.Now().Unix() >= a.Cutoff
+		stop := c.Action == "stop" || w.fenced(r, w.Now().Unix()) || w.Now().Unix() >= a.Cutoff
 		if j.State == "running" {
 			if j.Started == 0 || j.Host == "" {
 				return errors.New("unresolved running interval")
