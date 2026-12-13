@@ -67,6 +67,13 @@ wakes inspect the original attempt. The Worker reports completion only after
 the exact candidate and running revision pass the pinned offline Smoke
 document with networking disabled.
 
+The host decides whether its Smoke passes, for example by running the
+[check that the image names](https://github.com/Jaws-Platform/contract/blob/v0.19.0/docs/image-check.md).
+The Worker requires the report to name the attempt, image and revision it
+asked about, with state `ready`, outcome `pass` and network mode `none`, in at
+most 8,192 bytes. It stores the report's digest and never reads `details`,
+which is project output.
+
 ### Governed promotion execution
 
 Run a numbered Lambda version in `private-api-promotion` mode with
