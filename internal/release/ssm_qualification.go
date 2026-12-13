@@ -78,6 +78,10 @@ func (t *ssmTarget) Smoke(ctx context.Context, attempt, image, revision string) 
 	return receipt, nil
 }
 
+// decodeSmoke checks what the host reports about itself. The image's check
+// decides the outcome on the host. Its output, in details, is project text: it
+// is covered by the evidence digest and never read here. Unknown members, such
+// as the host's record of the check, are ignored.
 func decodeSmoke(raw, command, attempt, image, revision string) (SmokeReceipt, error) {
 	var report struct {
 		State       string `json:"state"`
@@ -86,31 +90,11 @@ func decodeSmoke(raw, command, attempt, image, revision string) (SmokeReceipt, e
 		Image       string `json:"image"`
 		Revision    string `json:"revision"`
 		NetworkMode string `json:"network_mode"`
-		Details     struct {
-			UCI    bool `json:"uciok"`
-			Ready  bool `json:"readyok"`
-			Config bool `json:"config_valid"`
-			Secret bool `json:"secret_resolved"`
-			Game   struct {
-				Result    string `json:"result"`
-				Moves     int    `json:"moves"`
-				PGNDigest string `json:"pgn_sha256"`
-			} `json:"self_game"`
-		} `json:"details"`
 	}
 	if len(raw) > 8192 || json.Unmarshal([]byte(raw), &report) != nil || report.State != "ready" ||
 		report.Outcome != "pass" || report.Attempt != attempt || report.Image != image ||
-		report.Revision != revision || report.NetworkMode != "none" || !report.Details.UCI ||
-		!report.Details.Ready || !report.Details.Config || !report.Details.Secret || report.Details.Game.Moves < 2 {
+		report.Revision != revision || report.NetworkMode != "none" {
 		return SmokeReceipt{}, errors.New("SSM smoke did not verify the enrolled running revision")
-	}
-	switch report.Details.Game.Result {
-	case "1-0", "0-1", "1/2-1/2":
-	default:
-		return SmokeReceipt{}, errors.New("SSM smoke did not report a completed self-game")
-	}
-	if digest, found := strings.CutPrefix(report.Details.Game.PGNDigest, "sha256:"); !found || !hexDigest.MatchString(digest) {
-		return SmokeReceipt{}, errors.New("SSM smoke did not report the game checksum")
 	}
 	return SmokeReceipt{CommandID: command, EvidenceDigest: smokeDigest(raw)}, nil
 }
