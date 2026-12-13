@@ -1,0 +1,9 @@
+# Project GPU Worker
+
+[Runtime.Wake](../internal/gpu/runtime.go) accepts a project and operation ID. Each invocation has a 25-second context. The only enabled [client transport](../internal/gpu/client.go) uses loopback. Existing Lambda modes are unchanged. The test installation supplies the simulated workload provider, version store and verified issuer. No AWS spending adapter ships here.
+
+The Worker independently verifies the enrollment, admission window, human and spend signatures, optional recovery review, restore pass, exact object versions and current Batch definition. It stages the frozen inputs, confirms the claim through Beacon and consumes the independent authorization before a single submit. The adapter must disable transport retries and enforce an atomic, durable correlation fence outside Beacon. The [startup and supervisor checks](../internal/gpu/guard.go) shorten the permitted interval at actual start and stop on cancellation, expired time or clock regression.
+
+Reconciliation compares all request fields on described candidates across pages. An empty, contradictory or ambiguous inventory cannot authorize another send. Queued work uses cancellation. Starting and running jobs require termination. No settlement occurs before writer fencing and drain. Capacity recovery requires a matching host, loss reason and timing. Checkpoints are read by immutable version, with complete role inventories and compatible lineage. Models require an exact result manifest, load and compatibility checks, provenance and verified parts.
+
+The caller must provide independent, bounded inspection and shutdown paths. An adapter timeout leaves the attempt due for observation. Hardware identity, watchdog tolerance, cross-account permissions, large-object throughput and a protected attestation service require separate qualification.
