@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/Jaws-Platform/worker/compare/v0.7.0...v0.7.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **repo:** keep the worker declaration under .jaws and out of npm archives ([#20](https://github.com/Jaws-Platform/worker/issues/20)) ([87fea18](https://github.com/Jaws-Platform/worker/commit/87fea180c7e060814b6c2c844f582c7dfd75589d))
+
 ## [0.7.0](https://github.com/Jaws-Platform/worker/compare/v0.6.0...v0.7.0) (2026-12-12)
 
 
