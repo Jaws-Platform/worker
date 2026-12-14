@@ -8,7 +8,6 @@ Reconciliation compares all request fields on described candidates across pages.
 
 The caller must provide independent, bounded inspection and shutdown paths. An adapter timeout leaves the attempt due for observation. Hardware identity, watchdog tolerance, cross-account permissions, large-object throughput and a protected attestation service require separate qualification.
 
-
 The [authenticated wake handler](../internal/gpu/handler.go) permits a bounded project and operation identifier only. The provider boundary exposes raw storage, job and profile observations. The guard checks staged input versions, predecessor duration, cancellation and the actual host at startup. An independent supervisor can terminate a job through its stop capability. The installation supplies the trusted clock and runs the supervisor even during a controller outage.
 
 The [trainer interface](../internal/gpu/training.go) builds provenance, scopes writes to the current attempt and streams a pinned restore into provisional state. A trainer must discard failed loads and report the restored cursor before making an update. Qualification has no candidate prefix. The [qualification verifier](../internal/gpu/qualification.go) compares protected host evidence, next update, negative control, resource use and shutdown before a separate issuer signs. The Worker independently checks the signed result against the stored evidence.
