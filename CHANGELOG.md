@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/Jaws-Platform/worker/compare/v0.11.0...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **runtime:** perform the steps of a release for beacon's engine ([#30](https://github.com/Jaws-Platform/worker/issues/30)) ([a55f349](https://github.com/Jaws-Platform/worker/commit/a55f349aca9fd43b90a5abb6c06fec9aff70540e))
+
 ## [0.11.0](https://github.com/Jaws-Platform/worker/compare/v0.10.0...v0.11.0) (2026-12-14)
 
 
