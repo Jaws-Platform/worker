@@ -12,6 +12,7 @@ import (
 	"github.com/Jaws-Platform/worker/internal/gpu"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/batch"
+	"github.com/aws/aws-sdk-go-v2/service/batch/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
@@ -33,7 +34,7 @@ func (i Installation) launcher(ctx context.Context, cfg aws.Config) Launcher {
 	journal := GPUJournal{Context: ctx, Supervisor: true, Permits: GPUStore{Client: storage, Bucket: i.PermitBucket, Owner: i.Account}, Store: GPUStore{Client: storage, Bucket: i.JournalBucket, Owner: i.ToolingAccount}}
 	guard := gpu.Workload{Journal: journal, Policy: i.policy, Root: i.Root, Now: time.Now}
 	p := Provider{Project: i.Project, Account: i.Account, Region: i.Region, Queues: i.Queues, Batch: batch.NewFromConfig(cfg), Journal: journal,
-		Artifacts: GPUStore{Client: storage, Bucket: i.Bucket, Owner: i.Account}, Verifier: Verifier{Client: lambda.NewFromConfig(cfg), Function: i.Verifier}}
+		DatasetPrefix: i.DatasetPrefix, Dataset: GPUStore{Client: storage, Bucket: i.DatasetBucket, Owner: i.DatasetAccount}, Artifacts: GPUStore{Client: storage, Bucket: i.Bucket, Owner: i.Account}, Verifier: Verifier{Client: lambda.NewFromConfig(cfg), Function: i.Verifier}}
 	return Launcher{Guard: guard, Provider: &p}
 }
 
@@ -49,26 +50,6 @@ func RunGuard(ctx context.Context, path, id, key, dest string) error {
 		return err
 	}
 	return i.launcher(ctx, cfg).Run(ctx, id, key, dest)
-}
-
-func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
-	startup, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	input, timer, err := l.Start(startup, id, key)
-	if err != nil {
-		return err
-	}
-	if err = releaseInputs(dest, input, func() bool {
-		allowed := true
-		err := timer.Tick(l.Guard, l.Guard.Now().Unix()-timer.Started, func(string) error { allowed = false; return nil })
-		return err == nil && allowed && startup.Err() == nil && l.Guard.Now().Unix() < timer.StopAt
-	}); err != nil {
-		shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer stop()
-		return errors.Join(err, l.Provider.Stop(shutdown, id, true))
-	}
-	cancel()
-	return l.Watch(ctx, timer)
 }
 
 func releaseInputs(dest string, input api.Inputs, allowed func() bool) error {
@@ -106,12 +87,16 @@ func NewWatchdog(ctx context.Context, path, project, region string) (Handler, er
 	return func(ctx context.Context, raw json.RawMessage) error {
 		var hint struct {
 			JobID string `json:"job_id"`
+			Scan  bool   `json:"scan"`
 		}
-		if len(raw) > 4096 || api.Decode(raw, &hint) != nil || !uuid.MatchString(hint.JobID) {
+		if len(raw) > 4096 || api.Decode(raw, &hint) != nil || hint.Scan && hint.JobID != "" || !hint.Scan && !uuid.MatchString(hint.JobID) {
 			return errors.New("invalid Batch job hint")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
+		if hint.Scan {
+			return i.launcher(ctx, cfg).Scan(ctx)
+		}
 		return i.launcher(ctx, cfg).Inspect(ctx, hint.JobID)
 	}, nil
 }
@@ -138,7 +123,7 @@ func (l Launcher) Inspect(ctx context.Context, id string) error {
 		stop = !errors.Is(err, os.ErrNotExist)
 	}
 	if j.State == "running" {
-		stop = stop || j.Started == 0 || j.Started > now || now-j.Started >= a.Timeout || j.LoadFailed
+		stop = stop || j.Started == 0 || j.Started > now || now-j.Started >= a.Timeout || j.LoadFailed || j.Contradictory
 	} else {
 		stop = stop || a.Cutoff-now-r.Plan.Binding.Margin < r.Plan.Binding.Minimum
 	}
@@ -146,4 +131,38 @@ func (l Launcher) Inspect(ctx context.Context, id string) error {
 		return l.Provider.Stop(ctx, id, j.State != "queued")
 	}
 	return nil
+}
+
+// Scan is a bounded periodic backstop for missing job events. It can
+// inspect only queues from this installation, with no send permission.
+func (l Launcher) Scan(ctx context.Context) error {
+	seen := map[string]bool{}
+	var errs []error
+	for q := range l.Provider.Queues {
+		for _, state := range []types.JobStatus{"RUNNING", "STARTING", "RUNNABLE", "PENDING", "SUBMITTED"} {
+			in := &batch.ListJobsInput{JobQueue: aws.String(l.Provider.arn("job-queue/" + q)), JobStatus: state, MaxResults: aws.Int32(100)}
+			pages := batch.NewListJobsPaginator(l.Provider.Batch, in)
+			for n := 0; pages.HasMorePages(); n++ {
+				if n >= 100 || ctx.Err() != nil {
+					return errors.New("watchdog scan incomplete")
+				}
+				page, err := pages.NextPage(ctx)
+				if err != nil {
+					errs = append(errs, err)
+					break
+				}
+				for _, entry := range page.JobSummaryList {
+					id := aws.ToString(entry.JobId)
+					if seen[id] {
+						continue
+					}
+					seen[id] = true
+					if err = l.Inspect(ctx, id); err != nil {
+						errs = append(errs, err)
+					}
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
 }

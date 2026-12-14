@@ -264,7 +264,7 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 				*m = api.Report{Confirm: confirmation, Ordinal: a.Ordinal, State: "uncertain"}
 				return nil
 			}
-			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || j.LoadFailed
+			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || j.LoadFailed || j.Contradictory
 			if j.Restoring {
 				stop = stop || !j.RestorePending()
 			} else if a.Restore != nil && (j.Restored != a.Restore.Manifest.SHA256 || j.FirstStep != a.Restore.Step+1) {

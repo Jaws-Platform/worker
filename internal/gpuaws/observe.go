@@ -76,7 +76,7 @@ func (v Verifier) check(ctx context.Context, action, project string, body any) (
 	}
 	if !reply.Verified ||
 		(action == "observe") != (reply.Observation != nil) || (action == "attest") != (reply.Pass != nil) {
-		return EvidenceReply{}, errors.New("independent verification failed")
+		return EvidenceReply{}, drift
 	}
 	return reply, nil
 }
@@ -85,12 +85,15 @@ func (p *Provider) LoadCheck(ctx context.Context, result api.Result) error {
 	_, err := p.Verifier.check(ctx, "load", p.Project, result)
 	return err
 }
+
+type AttestationRequest struct {
+	Receipt api.Receipt
+	Attempt api.Attempt
+	Job     gpu.Job
+}
+
 func (p *Provider) Attest(ctx context.Context, r api.Receipt, a api.Attempt, j gpu.Job) (api.Pass, error) {
-	reply, err := p.Verifier.check(ctx, "attest", p.Project, struct {
-		Receipt api.Receipt
-		Attempt api.Attempt
-		Job     gpu.Job
-	}{r, a, j})
+	reply, err := p.Verifier.check(ctx, "attest", p.Project, AttestationRequest{r, a, j})
 	if err != nil {
 		return api.Pass{}, err
 	}
@@ -209,14 +212,23 @@ func (p *Provider) observed(ctx context.Context, d types.JobDetail) (gpu.Job, er
 	if start > 0 && (obs.ContainerInstance == "" || obs.Task == "") {
 		return zero, drift
 	}
-	answer, err := p.Verifier.check(ctx, "observe", p.Project, obs)
-	if err != nil && j.State == "running" {
+	var x *Observation
+	if p.measure != nil {
+		x, err = p.measure(ctx, obs)
+	} else {
+		var answer EvidenceReply
+		answer, err = p.Verifier.check(ctx, "observe", p.Project, obs)
+		x = answer.Observation
+	}
+	if err != nil && j.State == "running" && p.measure == nil {
 		return j, nil
 	}
 	if err != nil {
 		return zero, err
 	}
-	x := answer.Observation
+	if x == nil {
+		return zero, drift
+	}
 	if x.NeverStarted && start != 0 || start > 0 && x.Host == "" || end == 0 && (x.WriterFenced || x.Drained) {
 		return zero, drift
 	}

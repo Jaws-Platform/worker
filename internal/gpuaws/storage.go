@@ -96,7 +96,7 @@ type GPUJournal struct {
 
 func (j GPUJournal) Create(key string, value []byte) error {
 	worker := !j.Supervisor && strings.HasPrefix(key, "send/")
-	supervisor := j.Supervisor && (strings.HasPrefix(key, "start/") || strings.HasPrefix(key, "write/"))
+	supervisor := j.Supervisor && (strings.HasPrefix(key, "run/") || strings.HasPrefix(key, "start/") || strings.HasPrefix(key, "write/"))
 	if !worker && !supervisor && !strings.HasPrefix(key, "provider/") {
 		return errors.New("unauthorized journal writer")
 	}
@@ -112,7 +112,7 @@ func (j GPUJournal) Read(key string) ([]byte, error) {
 	store := j.Store
 	prefix, _, _ := strings.Cut(key, "/")
 	switch prefix {
-	case "provider", "send", "start", "write":
+	case "provider", "send", "start", "write", "run":
 		store = j.Permits
 	}
 	out, err := store.get(ctx, key, "")

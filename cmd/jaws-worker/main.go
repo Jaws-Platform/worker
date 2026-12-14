@@ -22,6 +22,20 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) == 2 && os.Args[1] == "gpu-observe" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := gpuaws.PublishMeasurement(ctx, os.Getenv("JAWS_GPU_CONFIG")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "gpu-transfer" {
+		if err := gpuaws.Transfer(context.Background(), os.Getenv("JAWS_GPU_INPUTS"), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "gpu-guard" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -37,6 +51,18 @@ func main() {
 		if err := preparePolicy(os.Args[2:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 			log.Fatal(err)
 		}
+		return
+	}
+	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-gpu-verifier" || mode == "private-gpu-inspector" {
+		constructor := gpuaws.NewAuditor
+		if mode == "private-gpu-inspector" {
+			constructor = gpuaws.NewInspector
+		}
+		handler, err := constructor(context.Background(), os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("PROJECT"), os.Getenv("AWS_REGION"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		lambda.Start(handler)
 		return
 	}
 	if os.Getenv("JAWS_WORKER_MODE") == "private-gpu-watchdog" {

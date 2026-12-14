@@ -39,6 +39,8 @@ type Provider struct {
 	Artifacts, Dataset       GPUStore
 	DatasetPrefix            string
 	Verifier                 Verifier
+	// Only an independently built verifier uses this source during its own Batch read.
+	measure func(context.Context, ObservedJob) (*Observation, error)
 }
 
 var _ gpu.Provider = (*Provider)(nil)
@@ -82,7 +84,21 @@ func (p *Provider) bound(r api.Request) bool {
 	return ok && r.AccountID == p.Account && r.Region == p.Region && r.Project == p.Project && r.Profile.NativeAttempts == 1 && r.Attempt.Timeout >= 60 && r.Attempt.Timeout <= 1<<30
 }
 
+type PlacementRequest struct {
+	Request   api.Request
+	Placement Placement
+}
+
 func (p *Provider) Profile(ctx context.Context, r api.Request) (api.Profile, error) {
+	a, err := p.inspectProfile(ctx, r)
+	if err != nil {
+		return api.Profile{}, err
+	}
+	_, err = p.Verifier.check(ctx, "placement", r.Project, PlacementRequest{r, p.Queues[a.Queue]})
+	return a, err
+}
+
+func (p *Provider) inspectProfile(ctx context.Context, r api.Request) (api.Profile, error) {
 	var zero api.Profile
 	if !p.bound(r) {
 		return zero, drift
@@ -150,14 +166,6 @@ func (p *Provider) Profile(ctx context.Context, r api.Request) (api.Profile, err
 		a.Role == p.WorkloadRole || a.Role == placement.PullRole || aws.ToString(c.Image) != p.image(r) || aws.ToBool(c.Privileged) || aws.ToBool(c.EnableExecuteCommand) ||
 		len(c.Command)+len(c.Environment)+len(c.Secrets)+len(c.Volumes)+len(c.MountPoints) != 0 || c.LinuxParameters != nil || c.Memory != nil || c.Vcpus != nil {
 		return zero, drift
-	}
-	// Independently verify the protected host image, disk, guard and effective
-	// grants. Batch metadata alone cannot establish any of those properties.
-	if _, err = p.Verifier.check(ctx, "placement", r.Project, struct {
-		Request   api.Request
-		Placement Placement
-	}{r, placement}); err != nil {
-		return zero, err
 	}
 	return a, nil
 }

@@ -7,6 +7,8 @@ import (
 
 	api "github.com/Jaws-Platform/contract/gpu"
 	"github.com/Jaws-Platform/worker/internal/gpu"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/batch"
 )
 
 // Launcher is for the independent, trusted workload supervisor only. Build it
@@ -21,6 +23,9 @@ type Launcher struct {
 // Batch RUNNING begins before trainer startup and counts against the budget.
 func (l Launcher) Start(ctx context.Context, id, correlation string) (api.Inputs, gpu.Supervisor, error) {
 	j, err := l.Provider.Describe(ctx, id)
+	if err == nil && j.Request.Correlation == correlation && j.State == "running" && j.Host == "" {
+		return api.Inputs{}, gpu.Supervisor{}, gpu.ErrVerifierUnavailable
+	}
 	if err != nil || j.Request.Correlation != correlation || j.State != "running" || j.Host == "" || j.Contradictory || j.LoadFailed {
 		return api.Inputs{}, gpu.Supervisor{}, errors.New("unverified workload startup")
 	}
@@ -61,6 +66,8 @@ func (l Launcher) Watch(ctx context.Context, s gpu.Supervisor) error {
 	w.Journal = j
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	terminal := make(chan struct{})
+	go l.awaitTerminal(limit, s.ID, terminal)
 	for {
 		stop := !ok || limit.Err() != nil
 		if !stop {
@@ -73,8 +80,34 @@ func (l Launcher) Watch(ctx context.Context, s gpu.Supervisor) error {
 			return l.Provider.Stop(shutdown, s.ID, true)
 		}
 		select {
+		case <-terminal:
+			return nil
 		case <-ticker.C:
 		case <-limit.Done():
+		}
+	}
+}
+
+// The guard lives outside the job. Its normal exit follows the bound Batch
+// job reaching terminal state. A trainer disconnect never releases the slot.
+// Poll separately so a slow Describe cannot delay a required stop.
+func (l Launcher) awaitTerminal(ctx context.Context, id string, done chan<- struct{}) {
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			out, err := l.Provider.Batch.DescribeJobs(ctx, &batch.DescribeJobsInput{Jobs: []string{id}})
+			if err != nil || len(out.Jobs) != 1 {
+				continue
+			}
+			d := out.Jobs[0]
+			if aws.ToString(d.JobId) == id && aws.ToString(d.JobArn) == l.Provider.arn("job/"+id) && (d.Status == "SUCCEEDED" || d.Status == "FAILED") && aws.ToInt64(d.StoppedAt) > 0 {
+				close(done)
+				return
+			}
 		}
 	}
 }

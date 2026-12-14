@@ -150,6 +150,10 @@ func (w Workload) Start(ctx context.Context, store Store, j Job) (api.Inputs, Su
 	if err != nil || x.Staged != j.Input || j.ID == "" || j.Host == "" || j.State != "starting" || j.Started <= 0 || x.Receipt.Plan.Qualification() && x.Attempt.HostA == j.Host {
 		return inputs, supervisor, errors.New("invalid starting job")
 	}
+	var admission api.Receipt
+	if !w.archived(x.Receipt.ID, 1, "submit", &admission) || !reflect.DeepEqual(admission, x.Receipt) {
+		return inputs, supervisor, errors.New("startup admission not archived")
+	}
 	e, err := w.Policy(ctx)
 	if err != nil {
 		return inputs, supervisor, err

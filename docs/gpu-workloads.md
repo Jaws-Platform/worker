@@ -1,0 +1,55 @@
+# Managed GPU verification and workload transfer
+
+The [project Worker](managed-gpu.md) handles an admitted attempt. Separate installations of the executable have narrower jobs. Never give a trainer the Worker role, signing keys, permit bucket, service credentials or authority to choose the job definition. These modes install no infrastructure and confer no spending approval.
+
+## Trust boundaries
+
+| Mode | Protected configuration at `JAWS_GPU_CONFIG` | Required access |
+| --- | --- | --- |
+| `private-gpu-verifier` | [VerificationConfig](../internal/gpuaws/services.go) | Read the Tooling journal and measurements, invoke one numbered inspector, assume the separate AuditRole, use the qualification signing seed |
+| `private-gpu-inspector` | [InspectionConfig](../internal/gpuaws/services.go) | Read exact project artifact versions and execute the installed checker in isolated scratch. No signing keys |
+| `gpu-observe` command | [ObserverConfig](../internal/gpuaws/observer.go) | Read protected local infrastructure telemetry and its dedicated measurement seed, conditionally publish only the project's telemetry |
+| `gpu-guard` command | Worker installation without Beacon connection fields | Read current activation, cutoff and permits, describe jobs, invoke the verifier, read exact inputs, create attempt parts and guard records, terminate this job |
+| `private-gpu-watchdog` | Same configuration shape as the guard | List and describe bound Batch jobs, read fences, invoke verifier, cancel or terminate jobs. No submit or journal writes |
+| `gpu-transfer` command | Only `JAWS_GPU_INPUTS` | Read local files and connect to the guard socket. No cloud access |
+
+For each Lambda select the corresponding `JAWS_WORKER_MODE`, `PROJECT` and `AWS_REGION`. Pin each invocation to an immutable numbered function. Restrict who can invoke each function. Give the verifier a dedicated read-only inspection role in the workload account with a single write exception for conditional creation of qualification evidence. It needs Batch description, ECS task and container-instance description, permit and guard record reads, and evidence readback. Deny it submission, shutdown and trainer writes.
+
+`VerificationConfig.Base` uses the project installation shape without `Origin`, `CA`, `Certificate` or `Key`. Set `AuditRole` to the independent role name, `Inspector` to its complete Tooling function ARN, `MeasurementBucket` to a separate versioned Tooling bucket and `Observer` to the base64 measurement public key. Set `Controls` to the approved SHA-256 of the installation's immutable control inventory including host image, isolation, effective IAM grants and stop mechanisms. Only the independently measured current digest may match. `SeedFile` is an owner-only regular file containing a raw 32-byte Ed25519 seed matching the signed policy's proof key. Mount seeds through protected storage. Keep them out of image layers, the trainer, event payloads and logs.
+
+## Infrastructure observations
+
+The installation supplies an independent telemetry collector. Feed verified inventory, host and shutdown events to a protected `SampleFile` outside the workload. Run `jaws-worker gpu-observe` on the collector only. Its JSON configuration contains `Project`, `Region`, workload `Account`, `ToolingAccount`, telemetry `Bucket`, `SeedFile`, `SampleFile` and base64 `Observer`. Sample and seed must be owner-only regular files. Use a separate measurement seed. No project-controlled value may choose the file or determine a loss event.
+
+Use the [Measurements fields](../internal/gpuaws/audit.go) without a signature. Match placement to the Contract hash of the complete queue binding. Record measured market, hardware, runtime, disk, controls, project, region, account and UTC sample seconds in `At`. A queue reading has an empty `Job`. A host reading binds the Batch job ID, correlation, ECS cluster, task and container-instance ARNs, EC2 host, exact Batch timestamps in milliseconds and the initial count of files in fresh scratch. Identify the workspace with the Contract hash of the string array containing host, job and correlation. Use long-form ECS ARNs. Update the readings on change and refresh within 60 seconds, including for the first qualification job until the second is attested.
+
+Record `TaskGoneMS` and `WriterClosedMS` when teardown and writer exclusion are independently confirmed against the terminal interval. An unobserved start needs positive evidence in `NoTask`. The capacity events `ec2-spot-termination` and `ec2-host-failure` require actual loss, the exact `LossHost` and `LossMS` in the running interval. Set `Conflict` for contradictory facts. A warning is insufficient. Publish the signed sample under `placement/PROJECT/QUEUE` or `hosts/PROJECT/JOB`. The writer requires conditional creation or the previous ETag, a version ID and a matching checksum. Retain prior versions. Never use these refresh permissions on an archive, artifact or grant bucket.
+
+The verifier independently re-reads Batch placement and job details. Before startup it resolves the running ECS task and container instance to the measured host. Later it compares the durable startup binding and guard records. The verifier rechecks both qualification jobs, the admission archive, provider bindings, exact checkpoint and negative control. It reads back the conditional evidence write before signing. An identical replay uses the same version and completion time. The model path requires a drained successful job and the exact committed manifest.
+
+## Trainer interface
+
+Start the guard outside the Batch task under an independent identity. Supply `AWS_BATCH_JOB_ID`, `JAWS_GPU_CORRELATION`, `JAWS_GPU_CONFIG` and a fresh absolute `JAWS_GPU_INPUTS` file path. Its parent must be a short, supervisor-owned private directory with a dedicated trainer group and no trainer write access. Allow socket connections and read-only access to the staged files. Place no other job data there. Stop the task if the guard cannot run. Keep the independent watchdog active during startup and after any process failure.
+
+The fixed entry point waits for the input file. The [staging code](../internal/gpuaws/session.go) verifies each input and restore part, placing them beside the input file under `staged/`. The `index.json` file in that directory lists `Data`, `State` and `Next` with generated names, roles, sizes and SHA-256 values. Resolve names only inside that directory. The input contains the original configuration and permitted identities. Qualification uses the approved fixture in the image. The launcher must check the image's approved executable and fixture pins, load only the listed files, discard failed imports and never resume at a different cursor.
+
+Run `jaws-worker gpu-transfer` in the trainer identity with a JSON [Update](../internal/gpuaws/session.go) on stdin. Supply files as positional arguments in the same order as the parts. The following checkpoint example assumes two enrolled roles. Use the digest of the actual reference update.
+
+```sh
+printf '%s\n' '{"Kind":"checkpoint","Step":8,"Reference":"sha256:REPLACE","Parts":[{"Role":"weights"},{"Role":"optimizer"}]}' |
+  jaws-worker gpu-transfer weights.bin optimizer.bin
+```
+
+* `restore` must be first for a continuation. Supply the exact manifest digest in `Restored`, the verified next cursor in `Step` and the observed reference digest in `Reference`. Supply no files. Qualification must report its required negative control in `Negative`. Withhold other output until acknowledgement.
+* `checkpoint` requires an increasing positive step and the entire state inventory. For a qualification reference, the next update must match the approved test cursor.
+* `model` uses all declared result roles and `"Checks":{"load":true,"compatibility":true}`. Independent inspection remains mandatory. Only a training attempt can publish a candidate.
+
+The client computes sizes and digests and checks any supplied pins. The guard accepts only a length-prefixed JSON frame and part bytes over `commit.sock`. It constructs keys and provenance, writes all parts before the manifest and records the exact versions under `run/CORRELATION/SEQUENCE`. A successful call returns the JSON notice. An error or lost acknowledgement must end the attempt without replay. Transfer limits are 128 MiB per part, 4,096 parts per update, 1 MiB of header, 1,024 notices per attempt and two minutes per connection. The original grant, monotonic timer and deadline still apply. Keep checkpoint parts and all associated versions indefinitely.
+
+## Model and restore inspection
+
+Supply `Project`, `Region`, `Account`, artifact `Bucket`, pinned trainer `Image`, absolute checker `Program` and its SHA-256 `Digest` in the inspector configuration. Install a trusted read-only checker built for the particular format. Run it in a separate restricted execution identity. The inspector verifies the manifest and streams the pinned parts into a fresh directory. It invokes the program directly in that directory with a minimal environment. It never executes a file from the candidate.
+
+The program reads [CheckInput](../internal/gpuaws/inspect.go) JSON on stdin and writes one JSON `CheckReport` within 4 KiB on stdout. Bind `Digest` to the Contract hash of the decoded input. Successful model loading must return both `Loaded` and `Compatible`. A restore must also reproduce the exact `Next` and `Reference`. The inspector removes the first required part and repeats the restore check. Explicit `Rejected` with no successful fields is required. A crash or timeout never counts as rejection. Keep the inspector within four seconds and verifier within 5.5 seconds. The client waits six seconds. Measure actual throughput and cold starts before activation.
+
+None of the above provisions credentials, a host agent, a scheduler, a trainer image or cloud resources. Verify IAM isolation, storage policies, host telemetry accuracy, watchdog latency and the real model checker separately before activation.
