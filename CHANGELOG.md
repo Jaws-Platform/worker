@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Jaws-Platform/worker/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* **runtime:** verify and reconcile bounded gpu jobs ([90407b6](https://github.com/Jaws-Platform/worker/commit/90407b6efc4be97d5f5704e388191d87fcabc13e))
+
 ## [0.9.0](https://github.com/Jaws-Platform/worker/compare/v0.8.0...v0.9.0) (2026-12-13)
 
 
