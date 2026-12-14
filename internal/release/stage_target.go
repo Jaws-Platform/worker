@@ -163,9 +163,9 @@ func (t *stageTarget) decodeHost(raw string) (stage.Host, error) {
 		}
 		return h, nil
 	}
-	var ours bool
-	h.Image, ours = strings.CutPrefix(answer.Image, t.stage.Repository+"@")
-	if !ours || !pinnedDigest.MatchString(h.Image) || !label.MatchString(h.Revision) || !label.MatchString(h.Attempt) {
+	// What has another repository in front stays whole, and is not a digest.
+	h.Image = strings.TrimPrefix(answer.Image, t.stage.Repository+"@")
+	if !pinnedDigest.MatchString(h.Image) || !label.MatchString(h.Revision) || !label.MatchString(h.Attempt) {
 		return stage.Host{}, errors.New("the host does not name a revision of the stage's repository")
 	}
 	return h, nil

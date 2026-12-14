@@ -257,18 +257,19 @@ func TestStageCheck(t *testing.T) {
 		outcome        string
 		reason         string
 	}{
-		"passed":                {report(), "Success", 0, "passed", ""},
-		"failed":                {report(fails...), "Failed", 1, "failed", "exit_nonzero"},
-		"an unusual reason":     {report(`"outcome":"pass"`, `"outcome":"fail"`, `"reason":null`, `"reason":"Exit 1!"`), "Failed", 1, "failed", ""},
-		"the host held":         {"", "Failed", 1, "", ""},
-		"the command timed out": {report(), "TimedOut", -1, "", ""},
-		"passed and failed":     {report(), "Failed", 1, "", ""},
-		"failed and passed":     {report(fails...), "Success", 0, "", ""},
-		"another attempt":       {report("a-1", "a-9"), "Success", 0, "", ""},
-		"another image":         {report(sha("b"), sha("c")), "Success", 0, "", ""},
-		"another revision":      {report("rev-1", "rev-9"), "Success", 0, "", ""},
-		"with a network":        {report(`"none"`, `"bridge"`), "Success", 0, "", ""},
-		"another outcome":       {report(`"pass"`, `"maybe"`), "Success", 0, "", ""},
+		"passed":                    {report(), "Success", 0, "passed", ""},
+		"failed":                    {report(fails...), "Failed", 1, "failed", "exit_nonzero"},
+		"an unusual reason":         {report(`"outcome":"pass"`, `"outcome":"fail"`, `"reason":null`, `"reason":"Exit 1!"`), "Failed", 1, "failed", ""},
+		"the host held":             {"", "Failed", 1, "", ""},
+		"the command timed out":     {report(), "TimedOut", -1, "", ""},
+		"it failed, then timed out": {report(fails...), "TimedOut", 1, "", ""},
+		"passed and failed":         {report(), "Failed", 1, "", ""},
+		"failed and passed":         {report(fails...), "Success", 0, "", ""},
+		"another attempt":           {report("a-1", "a-9"), "Success", 0, "", ""},
+		"another image":             {report(sha("b"), sha("c")), "Success", 0, "", ""},
+		"another revision":          {report("rev-1", "rev-9"), "Success", 0, "", ""},
+		"with a network":            {report(`"none"`, `"bridge"`), "Success", 0, "", ""},
+		"another outcome":           {report(`"pass"`, `"maybe"`), "Success", 0, "", ""},
 	} {
 		cloud, target := openStage(t)
 		cloud.output, cloud.status, cloud.exit = tc.output, tc.status, tc.exit

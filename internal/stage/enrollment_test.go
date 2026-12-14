@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -59,6 +60,16 @@ func TestParseEnrollment(t *testing.T) {
 	}
 	if target := e.Stages[1].DocumentARN(e.Region, e.Stages[1].Observe); target != "arn:aws:ssm:us-east-1:333333333333:document/weather-observe" {
 		t.Fatal(target)
+	}
+}
+
+func TestTheExampleIsAnEnrollment(t *testing.T) {
+	raw, err := os.ReadFile("../../examples/enrollment.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(raw); err != nil {
+		t.Fatal(err)
 	}
 }
 
