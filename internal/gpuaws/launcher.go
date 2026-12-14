@@ -1,0 +1,80 @@
+package gpuaws
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	api "github.com/Jaws-Platform/contract/gpu"
+	"github.com/Jaws-Platform/worker/internal/gpu"
+)
+
+// Launcher is for the independent, trusted workload supervisor only. Build it
+// with a separate, stop-only Batch identity and attempt-scoped storage. Never
+// pass these clients, the permit or AWS credentials to a trainer.
+type Launcher struct {
+	Guard    gpu.Workload
+	Provider *Provider
+}
+
+// Start authenticates Batch's actual running job before releasing inputs.
+// Batch RUNNING begins before trainer startup and counts against the budget.
+func (l Launcher) Start(ctx context.Context, id, correlation string) (api.Inputs, gpu.Supervisor, error) {
+	j, err := l.Provider.Describe(ctx, id)
+	if err != nil || j.Request.Correlation != correlation || j.State != "running" || j.Host == "" || j.Contradictory || j.LoadFailed {
+		return api.Inputs{}, gpu.Supervisor{}, errors.New("unverified workload startup")
+	}
+	j.State = "starting"
+	return l.Guard.Start(ctx, l.Provider, j)
+}
+
+// Upload uses the supervisor's one-use capability as well as S3 conditional
+// creation. The trainer can reference a part only after both have succeeded.
+func (s GPUStore) Upload(ctx context.Context, guard gpu.Supervisor, role, key string, raw []byte) (api.Object, error) {
+	return guard.Write(role, key, raw, func(bucket, role, key string, data []byte) api.Object {
+		if s.Bucket != bucket {
+			return api.Object{}
+		}
+		obj, err := s.Put(ctx, role, key, data)
+		if err != nil {
+			return api.Object{}
+		}
+		return obj
+	})
+}
+
+// Watch uses monotonic time in addition to the absolute deadline and cutoff.
+// Loss of the local parent is a stop request. A separate infrastructure
+// watchdog must cover loss of the host or of this process.
+func (l Launcher) Watch(ctx context.Context, s gpu.Supervisor) error {
+	if s.ID == "" || s.StopAt <= s.Started {
+		return errors.New("invalid workload timer")
+	}
+	base := time.Now()
+	age := l.Guard.Now().Unix() - s.Started
+	// Bound the entire fence read by the remaining monotonic interval.
+	limit, cancel := context.WithDeadline(ctx, base.Add(time.Duration(s.StopAt-s.Started-age)*time.Second))
+	defer cancel()
+	w := l.Guard
+	j, ok := w.Journal.(GPUJournal)
+	j.Context = limit
+	w.Journal = j
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		stop := !ok || limit.Err() != nil
+		if !stop {
+			err := s.Tick(w, age+int64(time.Since(base)/time.Second), func(string) error { stop = true; return nil })
+			stop = stop || err != nil
+		}
+		if stop || limit.Err() != nil {
+			shutdown, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer done()
+			return l.Provider.Stop(shutdown, s.ID, true)
+		}
+		select {
+		case <-ticker.C:
+		case <-limit.Done():
+		}
+	}
+}
