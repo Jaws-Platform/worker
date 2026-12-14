@@ -107,12 +107,17 @@ func stageObject(ctx context.Context, store gpu.Store, o api.Object, dir, name s
 }
 
 func (l Launcher) Prepare(ctx context.Context, id, key, dir string) (*Session, error) {
+	// Refuse direct staging on a mounted channel before consuming the
+	// one-use startup record needed by the long-lived socket supervisor.
+	p, err := l.Provider.permit(key)
+	if err != nil || l.Provider.Queues[p.Receipt.Plan.Profile.Queue].GuardChannel != "" {
+		return nil, badWork
+	}
 	x, t, err := l.Start(ctx, id, key)
 	if err != nil {
 		return nil, err
 	}
-	p, err := l.Provider.permit(key)
-	if err != nil || !reflect.DeepEqual(p.Receipt.Inputs(p.Attempt), x) {
+	if !reflect.DeepEqual(p.Receipt.Inputs(p.Attempt), x) {
 		return nil, badWork
 	}
 	s := &Session{Input: x, Timer: t, launcher: l, permit: p}
@@ -125,7 +130,7 @@ func (l Launcher) Prepare(ctx context.Context, id, key, dir string) (*Session, e
 func (s *Session) releaseAllowed(ctx context.Context) bool {
 	l := s.launcher
 	e, err := l.Guard.Policy(ctx)
-	if err != nil || e.Verify(l.Guard.Root) != nil || !s.active() || ctx.Err() != nil {
+	if err != nil || e.Verify(l.Guard.Root) != nil || !s.channelAllowed(ctx) || !s.active() || ctx.Err() != nil {
 		return false
 	}
 	now := l.Guard.Now().Unix()
@@ -184,7 +189,7 @@ func noticeKey(correlation string, n int) string { return "run/" + correlation +
 // A manifest is the last object created. Only a journalled manifest is discoverable.
 func (s *Session) Commit(ctx context.Context, u Update, src io.Reader) (Notice, error) {
 	var zero Notice
-	if u.Kind != "model" && len(u.Checks) > 0 || s.final || s.seq >= maxNotices || !s.active() || ctx.Err() != nil {
+	if u.Kind != "model" && len(u.Checks) > 0 || s.final || s.seq >= maxNotices || !s.channelAllowed(ctx) || !s.active() || ctx.Err() != nil {
 		return zero, badWork
 	}
 	s.final = true
@@ -252,7 +257,7 @@ func (s *Session) Commit(ctx context.Context, u Update, src io.Reader) (Notice, 
 			s.step = u.Step
 		}
 	}
-	if ctx.Err() != nil || !s.active() {
+	if ctx.Err() != nil || !s.channelAllowed(ctx) || !s.active() {
 		return zero, badWork
 	}
 	s.seq++

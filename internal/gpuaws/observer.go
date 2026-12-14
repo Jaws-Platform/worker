@@ -47,6 +47,12 @@ func (a Auditor) runningHost(ctx context.Context, m Measurements) error {
 	if len(nodes.Failures) != 0 || len(nodes.ContainerInstances) != 1 || aws.ToString(nodes.ContainerInstances[0].ContainerInstanceArn) != m.ContainerInstance || aws.ToString(nodes.ContainerInstances[0].Ec2InstanceId) != m.Host {
 		return drift
 	}
+	if a.Provider.Queues[m.Queue].GuardChannel == isolatedHost {
+		n := nodes.ContainerInstances[0]
+		if !m.ExclusiveHost || n.RunningTasksCount != 1 || n.PendingTasksCount != 0 || !n.AgentConnected || aws.ToString(n.Status) != "ACTIVE" {
+			return drift
+		}
+	}
 	return nil
 }
 
@@ -102,7 +108,7 @@ func publishMeasurement(ctx context.Context, store GPUStore, key string, body, p
 		sig := old.Signature
 		old.Signature = nil
 		if !ed25519.Verify(public, api.Signed("measurement", old), sig) || next.At < old.At || old.Project != next.Project || old.Account != next.Account || old.Region != next.Region ||
-			old.Job != next.Job || old.Queue != next.Queue || old.Correlation != next.Correlation || old.Job != "" && (old.StartedMS != 0 && (old.StartedMS != next.StartedMS || old.Host != next.Host || old.Task != next.Task || old.ContainerInstance != next.ContainerInstance || old.Workspace != next.Workspace || old.InitialFiles != next.InitialFiles) ||
+			old.Job != next.Job || old.Queue != next.Queue || old.Correlation != next.Correlation || old.Job != "" && (old.StartedMS != 0 && (old.ExclusiveHost != next.ExclusiveHost || old.StartedMS != next.StartedMS || old.Host != next.Host || old.Task != next.Task || old.ContainerInstance != next.ContainerInstance || old.Workspace != next.Workspace || old.InitialFiles != next.InitialFiles) ||
 			old.StoppedMS != 0 && old.StoppedMS != next.StoppedMS || old.TaskGoneMS != 0 && old.TaskGoneMS != next.TaskGoneMS || old.WriterClosedMS != 0 && old.WriterClosedMS != next.WriterClosedMS ||
 			old.Conflict && !next.Conflict || old.NoTask && !next.NoTask || old.Event != "" && (old.Event != next.Event || old.LossHost != next.LossHost || old.LossMS != next.LossMS)) {
 			return drift
@@ -144,13 +150,14 @@ func PublishMeasurement(ctx context.Context, path string) error {
 		return drift
 	}
 	defer clear(seed)
-	key, body, err := c.Seal(m, ed25519.NewKeyFromSeed(seed), time.Now().Unix())
-	if err != nil {
-		return err
-	}
 	cfg, err := (Installation{Region: c.Region}).config(ctx)
 	if err != nil {
 		return err
 	}
-	return publishMeasurement(ctx, GPUStore{s3.NewFromConfig(cfg), c.Bucket, c.ToolingAccount}, key, body, c.Observer)
+	store := GPUStore{s3.NewFromConfig(cfg), c.Bucket, c.ToolingAccount}
+	key, body, err := c.BindMeasurement(ctx, store, m, ed25519.NewKeyFromSeed(seed), time.Now().Unix())
+	if err != nil {
+		return err
+	}
+	return publishMeasurement(ctx, store, key, body, c.Observer)
 }

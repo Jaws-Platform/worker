@@ -15,6 +15,7 @@ import (
 // with a separate, stop-only Batch identity and attempt-scoped storage. Never
 // pass these clients, the permit or AWS credentials to a trainer.
 type Launcher struct {
+	Host     string // Installed by protected local bootstrap, never a task hint.
 	Guard    gpu.Workload
 	Provider *Provider
 }
@@ -28,6 +29,9 @@ func (l Launcher) Start(ctx context.Context, id, correlation string) (api.Inputs
 	}
 	if err != nil || j.Request.Correlation != correlation || j.State != "running" || j.Host == "" || j.Contradictory || j.LoadFailed {
 		return api.Inputs{}, gpu.Supervisor{}, errors.New("unverified workload startup")
+	}
+	if !l.localHost(j) {
+		return api.Inputs{}, gpu.Supervisor{}, drift
 	}
 	j.State = "starting"
 	return l.Guard.Start(ctx, l.Provider, j)

@@ -163,7 +163,7 @@ func (p *Provider) observed(ctx context.Context, d types.JobDetail) (gpu.Job, er
 		d.Timeout == nil || int64(aws.ToInt32(d.Timeout.AttemptDurationSeconds)) != r.Attempt.Timeout ||
 		c == nil || !resources(a, c.ResourceRequirements) || aws.ToString(c.JobRoleArn) != p.role(a.Role) || aws.ToString(c.ExecutionRoleArn) != p.role(p.Queues[a.Queue].PullRole) ||
 		aws.ToString(c.Image) != p.image(r) || aws.ToBool(c.Privileged) || aws.ToBool(c.EnableExecuteCommand) ||
-		len(c.Command)+len(c.Secrets)+len(c.Volumes)+len(c.MountPoints) != 0 || c.LinuxParameters != nil ||
+		!p.Queues[a.Queue].acceptsMounts(c.Volumes, c.MountPoints, c.User) || len(c.Command)+len(c.Secrets) != 0 || c.LinuxParameters != nil ||
 		len(c.Environment) != 1 || aws.ToString(c.Environment[0].Name) != "JAWS_GPU_CORRELATION" || aws.ToString(c.Environment[0].Value) != r.Correlation ||
 		!reflect.DeepEqual(d.Tags, tags(r, permit.Staged)) {
 		return zero, drift

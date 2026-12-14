@@ -35,7 +35,7 @@ func (i Installation) launcher(ctx context.Context, cfg aws.Config) Launcher {
 	guard := gpu.Workload{Journal: journal, Policy: i.policy, Root: i.Root, Now: time.Now}
 	p := Provider{Project: i.Project, Account: i.Account, Region: i.Region, Queues: i.Queues, Batch: batch.NewFromConfig(cfg), Journal: journal,
 		DatasetPrefix: i.DatasetPrefix, Dataset: GPUStore{Client: storage, Bucket: i.DatasetBucket, Owner: i.DatasetAccount}, Artifacts: GPUStore{Client: storage, Bucket: i.Bucket, Owner: i.Account}, Verifier: Verifier{Client: lambda.NewFromConfig(cfg), Function: i.Verifier}}
-	return Launcher{Guard: guard, Provider: &p}
+	return Launcher{Guard: guard, Provider: &p, Host: i.GuardHost}
 }
 
 // RunGuard releases one complete manifest in a fresh, supervisor-owned
@@ -123,6 +123,11 @@ func (l Launcher) Inspect(ctx context.Context, id string) error {
 		stop = !errors.Is(err, os.ErrNotExist)
 	}
 	if j.State == "running" {
+		// Allow initial telemetry to arrive, then stop a mounted task that
+		// has lost independently verified host identity even if the guard died.
+		if l.Provider.Queues[j.Request.Profile.Queue].GuardChannel == isolatedHost && j.Host == "" && now-j.Started >= 25 {
+			stop = true
+		}
 		stop = stop || j.Started == 0 || j.Started > now || now-j.Started >= a.Timeout || j.LoadFailed || j.Contradictory
 	} else {
 		stop = stop || a.Cutoff-now-r.Plan.Binding.Margin < r.Plan.Binding.Minimum
