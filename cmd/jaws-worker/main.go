@@ -81,7 +81,7 @@ func main() {
 		lambda.Start(handler)
 		return
 	}
-	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-api-paused" || mode == "private-api-canary" || mode == "private-api-ssm" || mode == "private-api-promotion" {
+	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-api-paused" || mode == "private-api-canary" || mode == "private-api-ssm" || mode == "private-api-promotion" || mode == "private-api-release" {
 		if err := startPausedWorker(); err != nil {
 			log.Fatal(err)
 		}

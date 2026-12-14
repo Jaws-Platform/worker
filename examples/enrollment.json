@@ -1,0 +1,28 @@
+{
+  "schema": "jaws.enrollment/1",
+  "project": "weather",
+  "deployment": "release",
+  "region": "us-east-1",
+  "stages": [
+    {
+      "name": "dev",
+      "account": "222222222222",
+      "role": "role/weather-release",
+      "instance": "i-22222222222222222",
+      "repository": "222222222222.dkr.ecr.us-east-1.amazonaws.com/weather",
+      "observe": {"name": "weather-observe", "version": "3", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+      "apply": {"name": "weather-apply", "version": "3", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+      "check": {"name": "weather-check", "version": "2", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+    },
+    {
+      "name": "prod",
+      "account": "333333333333",
+      "role": "role/weather-release",
+      "instance": "i-33333333333333333",
+      "repository": "333333333333.dkr.ecr.us-east-1.amazonaws.com/weather",
+      "observe": {"name": "weather-observe", "version": "3", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+      "apply": {"name": "weather-apply", "version": "3", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+      "approver": {"name": "platform-owner", "public_key": "ed25519:/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg="}
+    }
+  ]
+}

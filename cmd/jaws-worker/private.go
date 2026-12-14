@@ -80,6 +80,8 @@ func startPausedWorker() error {
 		return startPromotionWorker(w, cfg)
 	case "private-api-ssm":
 		return startSSMWorker(w, cfg)
+	case "private-api-release":
+		return startReleaseWorker(w, cfg)
 	}
 	lambda.Start(w.observe)
 	return nil

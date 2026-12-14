@@ -6,6 +6,8 @@ This runtime implements the Beacon v0.1.0 wake contract and consumes the enrollm
 
 The [managed GPU Worker](docs/managed-gpu.md) verifies and reconciles operations using [Contract v0.21.0](https://github.com/Jaws-Platform/contract/tree/v0.21.0/gpu). Separate opt-in modes handle private GPU wakes, [verification, artifact transfers and workload shutdown](docs/gpu-workloads.md). Existing release modes cannot dispatch GPU jobs.
 
+The mode `private-api-release` [runs the steps of a release](docs/releases.md) that Beacon takes through a pipeline's stages.
+
 The local image build defaults to Linux/amd64. Each release pushes the Linux/arm64 Tooling image to JAWS's ECR Public repository `jaws-worker` (tag `vX.Y.Z`), with the digest in the release's `oci-manifests.txt`. [.jaws/jaws.hcl](.jaws/jaws.hcl) ([owner review](.jaws/README.md)) declares that repository and the publish job to JAWS, which creates them and the role the release workflow assumes. During installation, mirror the chosen digest (an ECR pull-through cache rule for `public.ecr.aws` does it) into private ECR in the Tooling region and pass the mirrored URI by digest as Core's `worker_image`. [AWS Lambda image requirements](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html) · [Runtime configuration and permissions](docs/runtime.md)
 
 ## Verify locally
