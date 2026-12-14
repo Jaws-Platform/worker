@@ -30,7 +30,7 @@ func (e QualificationEvidence) Verify(p api.Policy, r api.Receipt, ref api.Objec
 	}
 	for _, j := range []Job{first, last} {
 		attempt := j.Request.Attempt
-		if j.State != "succeeded" || !j.Drained || !j.WriterFenced || j.LoadFailed || j.Contradictory || j.NeverStarted ||
+		if j.Restoring || j.State != "succeeded" || !j.Drained || !j.WriterFenced || j.LoadFailed || j.Contradictory || j.NeverStarted ||
 			j.Started < attempt.Created || j.Stopped < j.Started || j.Stopped > now || j.Stopped-j.Started > attempt.Reserved ||
 			j.Stopped > attempt.Cutoff || j.Model != nil || j.Request.Outputs != "" {
 			return pass, errors.New("invalid qualification termination")
@@ -79,7 +79,7 @@ func (w Runtime) verifyQualification(ctx context.Context, proof api.Pass) error 
 		return errors.New("unverified restore evidence")
 	}
 	for _, job := range []Job{ev.Reference, ev.Restore} {
-		if job.LoadFailed || job.Contradictory || job.NeverStarted || !reflect.DeepEqual(original.Launch(job.Request.Attempt), job.Request) {
+		if job.Restoring || job.LoadFailed || job.Contradictory || job.NeverStarted || !reflect.DeepEqual(original.Launch(job.Request.Attempt), job.Request) {
 			return errors.New("inconsistent qualification job")
 		}
 	}

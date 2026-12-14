@@ -22,3 +22,29 @@ func TestWatchdog(t *testing.T) {
 		t.Fatal("startup without identity")
 	}
 }
+
+func TestPendingRestoreCannotMaskProgress(t *testing.T) {
+	j := Job{State: "running", Restoring: true}
+	j.Request.Attempt.Restore = &api.Checkpoint{Step: 8}
+	if !j.RestorePending() {
+		t.Fatal("loading interval refused")
+	}
+	for _, mutate := range []func(*Job){
+		func(v *Job) { v.Request.Attempt.Restore = nil },
+		func(v *Job) { v.Progress = 1 },
+		func(v *Job) { v.Restored = "mismatch" },
+		func(v *Job) { v.FirstStep = 9 },
+		func(v *Job) { v.State = "succeeded" },
+		func(v *Job) { v.Model = &api.Object{} },
+		func(v *Job) { v.Checkpoints = []api.Object{{}} },
+		func(v *Job) { v.Contradictory = true },
+		func(v *Job) { v.LoadFailed = true },
+		func(v *Job) { v.Restoring = false },
+	} {
+		v := j
+		mutate(&v)
+		if v.RestorePending() {
+			t.Fatal("unsafe restore observation")
+		}
+	}
+}

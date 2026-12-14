@@ -62,6 +62,10 @@ func (s Supervisor) Write(role, key string, raw []byte, put func(bucket, role, k
 	if err := s.guard.Journal.Create("write/"+r.Plan.Binding.Bucket+"/"+key, []byte(api.Sum(raw))); err != nil {
 		return empty, errors.New("write authorization unavailable or already used")
 	}
+	// Never start the upload if the conditional write consumed the remaining interval.
+	if s.guard.fenced(r, s.guard.Now().Unix()) || s.guard.Now().Unix() >= s.StopAt || s.guard.Now().Unix() < now {
+		return empty, errors.New("write revoked before transport")
+	}
 	o := put(r.Plan.Binding.Bucket, role, key, raw)
 	if !o.Valid(key) || o.Key != key || o.Role != role || o.SHA256 != api.Sum(raw) || o.Bytes != int64(len(raw)) {
 		return empty, errors.New("unverified upload")

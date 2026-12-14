@@ -111,6 +111,27 @@ func (w Workload) permit(req api.Request) (Permit, error) {
 	return x, nil
 }
 
+// CheckSend repeats the time, authority and cancellation checks after the
+// AWS adapter has read back the consumed permit, just before transport.
+func (w Workload) CheckSend(ctx context.Context, x Permit, lease int64) error {
+	if w.Policy == nil || w.Now == nil || w.Journal == nil {
+		return errors.New("missing submission guard")
+	}
+	policy, err := w.checkedPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	if w.fenced(x.Receipt, w.Now().Unix()) {
+		return errors.New("submission fenced")
+	}
+	now := w.Now().Unix()
+	if now >= lease || ctx.Err() != nil {
+		return errors.New("submission lease expired")
+	}
+	_, err = policy.Start(x.Receipt, x.Attempt, now)
+	return err
+}
+
 // Bind fixes the provider ID even when the API report is lost.
 func (w Workload) Bind(req api.Request, id string) error {
 	if !api.Label.MatchString(id) {
@@ -128,6 +149,10 @@ func (w Workload) Start(ctx context.Context, store Store, j Job) (api.Inputs, Su
 	x, err := w.permit(req)
 	if err != nil || x.Staged != j.Input || j.ID == "" || j.Host == "" || j.State != "starting" || j.Started <= 0 || x.Receipt.Plan.Qualification() && x.Attempt.HostA == j.Host {
 		return inputs, supervisor, errors.New("invalid starting job")
+	}
+	var admission api.Receipt
+	if !w.archived(x.Receipt.ID, 1, "submit", &admission) || !reflect.DeepEqual(admission, x.Receipt) {
+		return inputs, supervisor, errors.New("startup admission not archived")
 	}
 	e, err := w.Policy(ctx)
 	if err != nil {
@@ -171,7 +196,9 @@ type Supervisor struct {
 
 func (s Supervisor) Tick(w Workload, elapsed int64, terminate func(string) error) error {
 	now := w.Now().Unix()
-	if MustStop(now, s.Started, elapsed, s.StopAt, w.fenced(s.receipt, now)) {
+	// Do not wait for storage when the local clock already requires a stop.
+	if MustStop(now, s.Started, elapsed, s.StopAt, false) || w.fenced(s.receipt, now) ||
+		MustStop(w.Now().Unix(), s.Started, elapsed, s.StopAt, false) {
 		return terminate(s.ID)
 	}
 	return nil

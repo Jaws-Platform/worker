@@ -20,14 +20,20 @@ type Provider interface {
 	Profile(context.Context, api.Request) (api.Profile, error)
 	PutInputs(context.Context, string, []byte) (api.Object, error)
 	Describe(context.Context, string) (Job, error)
-	Submit(context.Context, api.Request, api.Object) (string, error)
+	Submit(context.Context, api.Request, api.Object, int64) (string, error)
 	LoadCheck(context.Context, api.Result) error
-	Find(context.Context, string, string) ([]Job, string, error)
+	Find(context.Context, api.Request, string) ([]Job, string, error)
 	Stop(context.Context, string, bool) error
 	Attest(context.Context, api.Receipt, api.Attempt, Job) (api.Pass, error)
 }
 
+// An unavailable verifier never turns a temporary outage into a terminal verdict.
+var ErrVerifierUnavailable = errors.New("GPU verifier unavailable")
+
+var ErrProviderMismatch = errors.New("unverified provider placement or job")
+
 type Job struct {
+	Restoring                                          bool `json:",omitempty"`
 	ID                                                 string
 	Input                                              api.Object
 	Negative, CleanScratch                             bool
@@ -112,7 +118,7 @@ func (w Runtime) Wake(ctx context.Context, project, id string) error {
 		if now := w.Now().Unix(); now >= c.Lease || w.fenced(r, now) {
 			return errors.New("lease ended before submission")
 		}
-		provider, err := w.Provider.Submit(ctx, req, input)
+		provider, err := w.Provider.Submit(ctx, req, input, c.Lease)
 		if err == nil && provider != "" {
 			if err := w.Bind(req, provider); err != nil {
 				return err
@@ -196,7 +202,10 @@ func (w Runtime) unique(ctx context.Context, req api.Request, bound string) (*Jo
 	var found *Job
 	token := ""
 	for pages := 0; pages < 100; pages++ {
-		jobs, next, err := w.Provider.Find(ctx, req.Name, token)
+		jobs, next, err := w.Provider.Find(ctx, req, token)
+		if errors.Is(err, ErrProviderMismatch) {
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -221,6 +230,14 @@ func (w Runtime) unique(ctx context.Context, req api.Request, bound string) (*Jo
 	return nil, errors.New("Batch reconciliation exceeds bounded page count")
 }
 
+// A running container can still be loading state. Only explicit independent
+// evidence with no progress or writes permits waiting for the restore cursor.
+func (j Job) RestorePending() bool {
+	return j.Restoring && j.State == "running" && j.Request.Attempt.Restore != nil &&
+		j.Restored == "" && j.FirstStep == 0 && j.Progress == 0 && !j.LoadFailed &&
+		!j.Contradictory && j.Model == nil && len(j.Checkpoints) == 0
+}
+
 func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report) error {
 	r := c.Receipt
 	a := c.Attempt
@@ -234,13 +251,23 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 	m.State = j.State
 	switch j.State {
 	case "queued", "starting", "running":
-		stop := c.Action == "stop" || w.fenced(r, w.Now().Unix()) || w.Now().Unix() >= a.Cutoff
+		stop := c.Action == "stop" || w.Now().Unix() >= a.Cutoff-r.Plan.Binding.Margin || w.fenced(r, w.Now().Unix())
 		if j.State == "running" {
 			if j.Started == 0 || j.Host == "" {
-				return errors.New("unresolved running interval")
+				// Do not wait for external host evidence before stopping a
+				// positively identified job. Keep the reservation outstanding.
+				if stop || j.Started > 0 && w.Now().Unix()-j.Started >= a.Timeout {
+					if err := w.Provider.Stop(ctx, j.ID, true); err != nil {
+						return err
+					}
+				}
+				*m = api.Report{Confirm: confirmation, Ordinal: a.Ordinal, State: "uncertain"}
+				return nil
 			}
-			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || w.Now().Unix() >= a.Cutoff-r.Plan.Binding.Margin || j.LoadFailed
-			if a.Restore != nil && (j.Restored != a.Restore.Manifest.SHA256 || j.FirstStep != a.Restore.Step+1) {
+			stop = stop || w.Now().Unix()-j.Started >= a.Timeout || j.LoadFailed || j.Contradictory
+			if j.Restoring {
+				stop = stop || !j.RestorePending()
+			} else if a.Restore != nil && (j.Restored != a.Restore.Manifest.SHA256 || j.FirstStep != a.Restore.Step+1) {
 				stop = true
 			}
 		}
@@ -297,6 +324,9 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 				return nil
 			}
 			proof, err := w.Provider.Attest(ctx, r, a, j)
+			if errors.Is(err, ErrVerifierUnavailable) {
+				return err
+			}
 			if err != nil {
 				return nil
 			}
@@ -340,7 +370,10 @@ func (w Runtime) observe(ctx context.Context, c api.Claim, j Job, m *api.Report)
 		if err = w.verifyParts(ctx, r, a.Ordinal, strings.TrimSuffix(r.OutputPrefix(a.Ordinal), "/"), r.Plan.Binding.Trainer.Results, *j.Model, data.Parts); err != nil {
 			return nil
 		}
-		if w.Provider.LoadCheck(ctx, result) != nil {
+		if err := w.Provider.LoadCheck(ctx, result); err != nil {
+			if errors.Is(err, ErrVerifierUnavailable) {
+				return err
+			}
 			return nil
 		}
 		m.Model = j.Model
