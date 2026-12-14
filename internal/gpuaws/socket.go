@@ -77,7 +77,7 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 		defer done()
 		// Confirm ownership again. A malformed hint must never stop a foreign job.
 		j, readErr := l.Provider.Describe(shutdown, id)
-		if readErr == nil && j.State == "running" && j.Request.Correlation == key {
+		if readErr == nil && j.State == "running" && j.Request.Correlation == key && l.localHost(j) {
 			return errors.Join(err, l.Provider.Stop(shutdown, id, true))
 		}
 		return err
@@ -86,6 +86,7 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	defer stop()
 	watched := make(chan error, 1)
 	go func() { watched <- l.Watch(run, t); stop() }()
+	var closed chan error
 	session := &Session{Input: x, Timer: t, launcher: l}
 	session.permit, err = l.Provider.permit(key)
 	if err == nil && session.permit.Receipt.Launch(session.permit.Attempt).Inputs != api.Hash(x) {
@@ -94,6 +95,12 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	if err == nil && l.Provider.Queues[session.permit.Receipt.Plan.Profile.Queue].GuardChannel == isolatedHost {
 		if dest != channelRoot+"/inputs.json" || !channelDirectory(parent) {
 			err = badWork
+		} else {
+			// Revoke access to the directory even while the provider stop
+			// is outstanding. Already-open files still require host retirement.
+			closed = make(chan error, 1)
+			context.AfterFunc(run, func() { closed <- os.Chmod(parent, 0700) })
+			go l.monitorHost(run, t, key, stop)
 		}
 	}
 	if err == nil {
@@ -121,5 +128,8 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 		}
 	}
 	stop()
+	if closed != nil {
+		err = errors.Join(err, <-closed)
+	}
 	return errors.Join(err, <-watched)
 }

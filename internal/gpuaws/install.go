@@ -23,6 +23,7 @@ import (
 // Installation is the owner-mounted configuration for a single Lambda.
 // The invocation supplies neither a role, a credential nor a launch option.
 type Installation struct {
+	GuardHost                                                                         string `json:",omitempty"`
 	Project, Region, ToolingAccount, Account, WorkloadRole, Verifier                  string
 	Origin, CA, Certificate, Key, Enrollment                                          string
 	Root                                                                              []byte
@@ -47,6 +48,9 @@ func (i Installation) policy(context.Context) (api.Enrollment, error) {
 }
 
 func (i Installation) validate() error {
+	if i.GuardHost != "" && !instanceID.MatchString(i.GuardHost) {
+		return errors.New("invalid guard host identity")
+	}
 	for _, v := range []string{i.Project, i.Region, i.JournalBucket, i.PermitBucket, i.Bucket, i.DatasetBucket, i.WorkloadRole} {
 		if !api.Label.MatchString(v) {
 			return errors.New("invalid GPU installation name")

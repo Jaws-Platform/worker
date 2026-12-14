@@ -74,6 +74,11 @@ func (a Auditor) sample(ctx context.Context, r api.Request, id string) (Measurem
 		m.Placement != api.Hash(placement) || m.DiskGiB != r.Profile.DiskGiB || m.Hardware != r.Profile.Instance || m.Market != r.Profile.Market || m.Runtime != r.Profile.Runtime {
 		return m, drift
 	}
+	if placement.GuardChannel == isolatedHost && id != "" && m.StartedMS > 0 {
+		if err := a.checkHostBinding(ctx, m); err != nil {
+			return m, err
+		}
+	}
 	return m, nil
 }
 

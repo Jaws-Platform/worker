@@ -78,11 +78,48 @@ func (s *Session) channelAllowed(ctx context.Context) bool {
 	read, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	observed, err := s.launcher.Provider.Describe(read, s.Timer.ID)
-	return err == nil && read.Err() == nil && verifiedProcess(observed, s.Timer, r.Correlation)
+	return err == nil && read.Err() == nil && s.launcher.localHost(observed) && verifiedProcess(observed, s.Timer, r.Correlation)
 }
 
 func verifiedProcess(j gpu.Job, s gpu.Supervisor, correlation string) bool {
 	return j.State == "running" && j.ID == s.ID && j.Request.Operation == s.Operation &&
 		j.Request.Correlation == correlation && j.Started == s.Started && j.Host != "" &&
 		j.CleanScratch && !j.LoadFailed && !j.Contradictory && !j.Drained && !j.WriterFenced
+}
+
+func (l Launcher) localHost(j gpu.Job) bool {
+	p, ok := l.Provider.Queues[j.Request.Profile.Queue]
+	if !ok || !p.validChannel() {
+		return false
+	}
+	if p.GuardChannel == "" {
+		return true
+	}
+	return instanceID.MatchString(l.Host) && j.Host == l.Host
+}
+
+// Keep checking even during long periods without a transfer. The cutoff
+// and cancellation timer run separately and never wait for the verifier.
+func (l Launcher) monitorHost(ctx context.Context, s gpu.Supervisor, key string, revoke context.CancelFunc) {
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			read, cancel := context.WithTimeout(ctx, 8*time.Second)
+			j, err := l.Provider.Describe(read, s.ID)
+			valid := err == nil && read.Err() == nil
+			cancel()
+			if valid && j.ID == s.ID && j.Request.Correlation == key && j.Stopped > 0 && (j.State == "stopped" || j.State == "failed" || j.State == "succeeded") {
+				// The existing timer independently confirms terminal state.
+				return
+			}
+			if !valid || !l.localHost(j) || !verifiedProcess(j, s, key) {
+				revoke()
+				return
+			}
+		}
+	}
 }
