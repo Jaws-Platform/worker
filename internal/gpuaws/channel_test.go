@@ -10,6 +10,7 @@ import (
 	"time"
 
 	api "github.com/Jaws-Platform/contract/gpu"
+	"github.com/Jaws-Platform/contract/gpu/local"
 	"github.com/Jaws-Platform/worker/internal/gpu"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/batch/types"
@@ -138,5 +139,30 @@ func TestMountedChannelFencesLateObservations(t *testing.T) {
 		if verifiedProcess(bad, s, "key") {
 			t.Errorf("unsafe observation %d", i)
 		}
+	}
+}
+
+func TestMountedPrepareRefusesBeforeStart(t *testing.T) {
+	j := local.Directory(t.TempDir())
+	r := api.Receipt{ID: "run"}
+	r.Plan.Binding.Project = "rook"
+	r.Plan.Binding.Scratch = "scratch"
+	r.Plan.Binding.Checkpoints = "checkpoints"
+	r.Plan.Profile = api.Profile{Queue: "spot", NativeAttempts: 1}
+	a := api.Attempt{Ordinal: 1, Timeout: 300}
+	q := r.Launch(a)
+	staged := api.Object{Role: "launch", Key: q.Recovery + "inputs.json", Version: "v1", SHA256: q.Inputs, Bytes: int64(len(api.Bytes(r.Inputs(a))))}
+	if err := j.Create("send/"+q.Correlation, api.Bytes(gpu.Permit{Receipt: r, Attempt: a, Staged: staged})); err != nil {
+		t.Fatal(err)
+	}
+	p := &Provider{Project: "rook", Journal: j, Queues: map[string]Placement{"spot": {GuardChannel: isolatedHost}}}
+	if _, err := p.permit(q.Correlation); err != nil {
+		t.Fatal(err)
+	}
+	// No Batch client is installed. Direct staging must refuse the placement
+	// without attempting even a Describe, let alone claiming startup.
+	l := Launcher{Provider: p}
+	if s, err := l.Prepare(t.Context(), "job", q.Correlation, t.TempDir()); s != nil || err != badWork {
+		t.Fatal("direct staging allowed", err)
 	}
 }

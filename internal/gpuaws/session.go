@@ -107,16 +107,17 @@ func stageObject(ctx context.Context, store gpu.Store, o api.Object, dir, name s
 }
 
 func (l Launcher) Prepare(ctx context.Context, id, key, dir string) (*Session, error) {
+	// Refuse direct staging on a mounted channel before consuming the
+	// one-use startup record needed by the long-lived socket supervisor.
+	p, err := l.Provider.permit(key)
+	if err != nil || l.Provider.Queues[p.Receipt.Plan.Profile.Queue].GuardChannel != "" {
+		return nil, badWork
+	}
 	x, t, err := l.Start(ctx, id, key)
 	if err != nil {
 		return nil, err
 	}
-	p, err := l.Provider.permit(key)
-	if err != nil || !reflect.DeepEqual(p.Receipt.Inputs(p.Attempt), x) {
-		return nil, badWork
-	}
-	// Mounted channels must run through the long-lived socket supervisor.
-	if l.Provider.Queues[p.Receipt.Plan.Profile.Queue].GuardChannel != "" {
+	if !reflect.DeepEqual(p.Receipt.Inputs(p.Attempt), x) {
 		return nil, badWork
 	}
 	s := &Session{Input: x, Timer: t, launcher: l, permit: p}
