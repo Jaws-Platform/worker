@@ -19,6 +19,7 @@ type modelTarget struct {
 	host                                                             Host
 	outcomes                                                         map[string]string
 	verdict                                                          string
+	during                                                           func() // what happens while the check runs
 	calls                                                            []string
 }
 
@@ -57,6 +58,9 @@ func (m *modelTarget) Apply(_ context.Context, attempt, expected, image, mode st
 
 func (m *modelTarget) Check(_ context.Context, attempt, image, revision string) (*Check, error) {
 	m.calls = append(m.calls, fmt.Sprintf("check %s %s %s", attempt, image[7:9], revision))
+	if m.during != nil {
+		m.during()
+	}
 	if m.noVerdict {
 		return nil, errSilent
 	}
@@ -175,6 +179,54 @@ func TestDeployThatHasNotBegun(t *testing.T) {
 	}
 }
 
+// The expiry decides when a deploy may begin, and the earlier stage's check
+// takes time.
+func TestAnApprovalThatExpiresDuringTheEarlierCheck(t *testing.T) {
+	e, targets := enrolled(t), hosts()
+	clock := now
+	targets["dev"].during = func() { clock = clock.Add(time.Minute) }
+	i := instruction(e, "prod", ActionDeploy)
+	i.Approval = signed(t, e, ownerKey, func(a *pipeline.Approval) { a.ExpiresAt = now.Add(30 * time.Second).Unix() })
+	r, err := e.Run(context.Background(), i, func(_ context.Context, s Stage) (Target, error) { return targets[s.Name], nil }, func() time.Time { return clock })
+	if err != nil || r.Sent || r.Refused != ApprovalExpired || len(targets["prod"].calls) != 1 {
+		t.Fatalf("%+v %v %v", r, err, targets["prod"].calls)
+	}
+}
+
+// The signed revision, the one that Beacon expects and the one that the host
+// names must all be the same.
+func TestADeployNamesOneRevision(t *testing.T) {
+	e := enrolled(t)
+	for name, change := range map[string]func(*Instruction){
+		"Beacon expects another":   func(i *Instruction) { i.ExpectedRevision = "rev-other" },
+		"the signature is another": func(i *Instruction) { i.ReplacesRevision = "rev-other" },
+	} {
+		targets, i := hosts(), instruction(e, "prod", ActionDeploy)
+		change(&i)
+		i.Approval = signed(t, e, ownerKey, func(a *pipeline.Approval) { a.ReplacesRevision = i.ReplacesRevision })
+		if r := run(t, e, i, targets); r.Sent || r.Refused != TargetChanged {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
+func TestADeployLooksAtTheStageRightBefore(t *testing.T) {
+	e, err := Parse([]byte(enrollmentJSON(devJSON(), stageJSON("qa", "444444444444", "i-44444444444444444", ""), prodJSON())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, i := hosts(), instruction(e, "prod", ActionDeploy)
+	targets["qa"] = &modelTarget{host: runs("ready", "qa-1", "qa-attempt", "c")}
+	i.Approval = signed(t, e, ownerKey, nil)
+	if r := run(t, e, i, targets); r.Sent || r.Refused != EarlierStageChanged || len(targets["dev"].calls) != 0 {
+		t.Fatalf("%+v %v", r, targets["dev"].calls)
+	}
+	targets["qa"].host.Image = digest("b")
+	if r := run(t, e, i, targets); !r.Sent {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestTheFirstStageDependsOnNoOther(t *testing.T) {
 	e, targets := enrolled(t), hosts()
 	targets["dev"].host = runs("ready", "rev-old", "before", "a")
@@ -205,9 +257,17 @@ func TestDeployThatHasBegun(t *testing.T) {
 			t.Errorf("%s %s: %+v %v", tc.state, tc.outcome, r, targets["prod"].calls)
 		}
 	}
+	// The earlier stage's check names what that stage runs.
+	targets, i := hosts(), instruction(e, "prod", ActionDeploy)
+	i.Approval = signed(t, e, ownerKey, nil)
+	run(t, e, i, targets)
+	if want := []string{"observe " + attemptA, "check dev-attempt bb dev-1"}; !reflect.DeepEqual(targets["dev"].calls, want) {
+		t.Errorf("asked the earlier stage %v", targets["dev"].calls)
+	}
+
 	// An approval for something else never continues a deploy. It is not reported
 	// as a refusal, because Beacon would take the host as untouched.
-	targets, i := hosts(), instruction(e, "prod", ActionDeploy)
+	targets, i = hosts(), instruction(e, "prod", ActionDeploy)
 	i.Approval = signed(t, e, ownerKey, func(a *pipeline.Approval) { a.Image = digest("c") })
 	targets["prod"].host = Host{State: "uncertain", Outcome: "open"}
 	if r := run(t, e, i, targets); r.Sent || r.Refused != "" || r.Host == nil {
@@ -227,6 +287,7 @@ func TestCheck(t *testing.T) {
 		"failed":            {func(m *modelTarget) { m.verdict = "failed" }, "failed", true},
 		"no verdict":        {func(m *modelTarget) { m.noVerdict = true }, "", true},
 		"another container": {func(m *modelTarget) { m.host.Attempt = "other" }, "", true},
+		"another image":     {func(m *modelTarget) { m.host.Image = digest("c") }, "", true},
 		"stopped":           {func(m *modelTarget) { m.host.State = "stopped" }, "", true},
 		"silent":            {func(m *modelTarget) { m.silent = true }, "", false},
 	} {
@@ -251,6 +312,17 @@ func TestObserveOnlyObserves(t *testing.T) {
 	}
 }
 
+// After its deploy limit, Beacon asks what became of an attempt and sends
+// nothing more. That attempt may be a restore.
+func TestObserveARestore(t *testing.T) {
+	e, targets := enrolled(t), hosts()
+	i := instruction(e, "prod", ActionRestore)
+	i.Action = ActionObserve
+	if r := run(t, e, i, targets); r.Host == nil || r.Sent || !reflect.DeepEqual(targets["prod"].calls, []string{"observe " + i.Attempt}) {
+		t.Fatalf("%+v %v", r, targets["prod"].calls)
+	}
+}
+
 func TestRestore(t *testing.T) {
 	e := enrolled(t)
 	restore := pipeline.RestoreAttempt(attemptA, 1)
@@ -266,12 +338,15 @@ func TestRestore(t *testing.T) {
 		"over an earlier restore":   {runs("stopped", "rev-new", pipeline.RestoreAttempt(attemptA, 1), "a"), func(i *Instruction) { i.Attempt = pipeline.RestoreAttempt(attemptA, 2) }, "", true},
 		"over the host's rollback":  {runs("stopped", "rev-new", "rollback-"+attemptA, "a"), nil, "", true},
 		"over what ran before":      {runs("stopped", "rev-old", "before", "a"), func(i *Instruction) { i.ExpectedRevision = "rev-old" }, "", true},
+		"over what still runs":      {runs("ready", "rev-old", "before", "a"), func(i *Instruction) { i.ExpectedRevision = "rev-old" }, NotOurs, false},
 		"at another revision":       {runs("ready", "rev-later", attemptA, "b"), nil, "", false},
 		"over someone else's":       {runs("ready", "rev-new", "manual", "d"), nil, NotOurs, false},
 		"over another release's":    {runs("ready", "rev-new", pipeline.RestoreAttempt(attemptB, 1), "d"), nil, NotOurs, false},
 		"without the approval":      {runs("ready", "rev-new", attemptA, "b"), func(i *Instruction) { i.Approval = nil }, NotOurs, false},
 		"to an image nobody signed": {runs("ready", "rev-new", attemptA, "b"), func(i *Instruction) { i.Image = digest("c") }, NotOurs, false},
 		"begun and interrupted":     {Host{State: "uncertain", Outcome: "open"}, nil, "", true},
+		"begun, with no approval":   {Host{State: "uncertain", Outcome: "open"}, func(i *Instruction) { i.Approval = nil }, "", false},
+		"begun, to another image":   {Host{State: "uncertain", Outcome: "open"}, func(i *Instruction) { i.Image = digest("c") }, "", false},
 		"begun and busy":            {Host{State: "busy"}, nil, "", false},
 		"finished":                  {Host{State: "ready", Revision: "rev-back", Attempt: restore, Image: digest("a"), Outcome: "ready"}, nil, "", false},
 	} {
@@ -307,6 +382,8 @@ func TestRunRefusesWhatItWasNotConfiguredFor(t *testing.T) {
 		"a check in a stage that has none": func(i *Instruction) { i.Action = ActionCheck },
 		"a restore that is not one":        func(i *Instruction) { i.Action, i.Image = ActionRestore, digest("a") },
 		"a deploy with another attempt":    func(i *Instruction) { i.Attempt = attemptB },
+		"an observe of another attempt":    func(i *Instruction) { i.Action, i.Attempt = ActionObserve, attemptB },
+		"a deploy of a restore":            func(i *Instruction) { i.Attempt = pipeline.RestoreAttempt(attemptA, 1) },
 	} {
 		i := instruction(e, "prod", ActionDeploy)
 		change(&i)

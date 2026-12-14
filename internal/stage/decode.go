@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // strict decodes one JSON value. It refuses members that out does not have and
@@ -42,6 +43,10 @@ func unrepeated(d *json.Decoder) error {
 				return err
 			}
 			name, _ := key.(string)
+			if name != strings.ToLower(name) {
+				// Go would read it as the member in lower case.
+				return fmt.Errorf("member %q is not in lower case", name)
+			}
 			if seen[name] {
 				return fmt.Errorf("member %q is written twice", name)
 			}

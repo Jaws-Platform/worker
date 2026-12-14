@@ -68,9 +68,13 @@ func (e Enrollment) Run(ctx context.Context, i Instruction, open Opener, now fun
 func (e Enrollment) expected(i Instruction) (int, error) {
 	index, found := e.find(i.Stage)
 	named := attemptName.MatchString(i.Attempt) && attemptName.MatchString(i.DeployAttempt)
-	if i.Action == ActionRestore {
-		named = named && pipeline.RestoreOf(i.Attempt, i.DeployAttempt)
-	} else {
+	restores := pipeline.RestoreOf(i.Attempt, i.DeployAttempt)
+	switch i.Action {
+	case ActionRestore:
+		named = named && restores
+	case ActionObserve:
+		named = named && (restores || i.Attempt == i.DeployAttempt)
+	default:
 		named = named && i.Attempt == i.DeployAttempt
 	}
 	switch {
@@ -156,6 +160,8 @@ func (s step) deploy(ctx context.Context, target Target, host Host) error {
 		// Any other fault is not a refusal, because the host is not untouched.
 		if refused == "" || refused == ApprovalExpired {
 			s.send(ctx, target, modeDeploy)
+		} else {
+			log.Printf("deploy in %s: the host began this attempt and stopped waiting, and it cannot continue: %s", s.Stage, refused)
 		}
 		return nil
 	}
@@ -173,6 +179,9 @@ func (s step) deploy(ctx context.Context, target Target, host Host) error {
 		}
 		if !good {
 			refused = EarlierStageChanged
+		} else {
+			// That took time, and the approval may have expired.
+			refused = s.enrollment.deployRefused(s.index, s.Instruction, s.now())
 		}
 	}
 	if refused != "" {
@@ -217,6 +226,8 @@ func (s step) restore(ctx context.Context, target Target, host Host) {
 	if abandoned(host) {
 		if allowed {
 			s.send(ctx, target, modeRestore)
+		} else {
+			log.Printf("restore in %s: the host began this attempt and stopped waiting, and its approval does not allow it to continue", s.Stage)
 		}
 		return
 	}
@@ -224,9 +235,9 @@ func (s step) restore(ctx context.Context, target Target, host Host) {
 		return
 	}
 	// What this release deployed, restored or the host rolled back. Or what ran
-	// before, when it stopped by itself and the deploy never began.
+	// before, if it stopped by itself. Nothing restarts a host that runs it.
 	ours := host.Attempt == s.DeployAttempt || pipeline.RestoreOf(host.Attempt, s.DeployAttempt) ||
-		host.Attempt == "rollback-"+s.DeployAttempt || host.Revision == s.ReplacesRevision
+		host.Attempt == "rollback-"+s.DeployAttempt || host.State == hostStopped && host.Revision == s.ReplacesRevision
 	if !allowed || !ours {
 		s.report.Refused = NotOurs
 		return
