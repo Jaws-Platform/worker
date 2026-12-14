@@ -59,7 +59,7 @@ func (i Installation) validate() error {
 		return errors.New("incomplete GPU installation")
 	}
 	for q, spec := range i.Queues {
-		if !api.Label.MatchString(q) || !api.Label.MatchString(spec.PullRole) || spec.PullRole == i.WorkloadRole || !api.Path(spec.Repository) || len(spec.Pools) == 0 {
+		if !spec.validChannel() || !api.Label.MatchString(q) || !api.Label.MatchString(spec.PullRole) || spec.PullRole == i.WorkloadRole || !api.Path(spec.Repository) || len(spec.Pools) == 0 {
 			return errors.New("invalid GPU placement")
 		}
 	}

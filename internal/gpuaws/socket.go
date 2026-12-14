@@ -91,6 +91,11 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	if err == nil && session.permit.Receipt.Launch(session.permit.Attempt).Inputs != api.Hash(x) {
 		err = badWork
 	}
+	if err == nil && l.Provider.Queues[session.permit.Receipt.Plan.Profile.Queue].GuardChannel == isolatedHost {
+		if dest != channelRoot+"/inputs.json" || !channelDirectory(parent) {
+			err = badWork
+		}
+	}
 	if err == nil {
 		err = session.stage(run, filepath.Join(parent, "staged"))
 	}

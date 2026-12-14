@@ -23,6 +23,7 @@ import (
 type Placement struct {
 	Repository, PullRole string
 	Pools                map[string]Template
+	GuardChannel         string `json:",omitempty"`
 }
 type Template struct {
 	ID, Version, Runtime string
@@ -164,7 +165,7 @@ func (p *Provider) inspectProfile(ctx context.Context, r api.Request) (api.Profi
 		d.Timeout == nil || int64(aws.ToInt32(d.Timeout.AttemptDurationSeconds)) < r.Attempt.Timeout ||
 		c == nil || !resources(a, c.ResourceRequirements) || aws.ToString(c.JobRoleArn) != p.role(a.Role) || aws.ToString(c.ExecutionRoleArn) != p.role(placement.PullRole) ||
 		a.Role == p.WorkloadRole || a.Role == placement.PullRole || aws.ToString(c.Image) != p.image(r) || aws.ToBool(c.Privileged) || aws.ToBool(c.EnableExecuteCommand) ||
-		len(c.Command)+len(c.Environment)+len(c.Secrets)+len(c.Volumes)+len(c.MountPoints) != 0 || c.LinuxParameters != nil || c.Memory != nil || c.Vcpus != nil {
+		!placement.acceptsMounts(c.Volumes, c.MountPoints, c.User) || len(c.Command)+len(c.Environment)+len(c.Secrets) != 0 || c.LinuxParameters != nil || c.Memory != nil || c.Vcpus != nil {
 		return zero, drift
 	}
 	return a, nil

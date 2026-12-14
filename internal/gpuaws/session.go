@@ -115,6 +115,10 @@ func (l Launcher) Prepare(ctx context.Context, id, key, dir string) (*Session, e
 	if err != nil || !reflect.DeepEqual(p.Receipt.Inputs(p.Attempt), x) {
 		return nil, badWork
 	}
+	// Mounted channels must run through the long-lived socket supervisor.
+	if l.Provider.Queues[p.Receipt.Plan.Profile.Queue].GuardChannel != "" {
+		return nil, badWork
+	}
 	s := &Session{Input: x, Timer: t, launcher: l, permit: p}
 	if err = s.stage(ctx, dir); err != nil {
 		return nil, err
@@ -125,7 +129,7 @@ func (l Launcher) Prepare(ctx context.Context, id, key, dir string) (*Session, e
 func (s *Session) releaseAllowed(ctx context.Context) bool {
 	l := s.launcher
 	e, err := l.Guard.Policy(ctx)
-	if err != nil || e.Verify(l.Guard.Root) != nil || !s.active() || ctx.Err() != nil {
+	if err != nil || e.Verify(l.Guard.Root) != nil || !s.channelAllowed(ctx) || !s.active() || ctx.Err() != nil {
 		return false
 	}
 	now := l.Guard.Now().Unix()
@@ -184,7 +188,7 @@ func noticeKey(correlation string, n int) string { return "run/" + correlation +
 // A manifest is the last object created. Only a journalled manifest is discoverable.
 func (s *Session) Commit(ctx context.Context, u Update, src io.Reader) (Notice, error) {
 	var zero Notice
-	if u.Kind != "model" && len(u.Checks) > 0 || s.final || s.seq >= maxNotices || !s.active() || ctx.Err() != nil {
+	if u.Kind != "model" && len(u.Checks) > 0 || s.final || s.seq >= maxNotices || !s.channelAllowed(ctx) || !s.active() || ctx.Err() != nil {
 		return zero, badWork
 	}
 	s.final = true
@@ -252,7 +256,7 @@ func (s *Session) Commit(ctx context.Context, u Update, src io.Reader) (Notice, 
 			s.step = u.Step
 		}
 	}
-	if ctx.Err() != nil || !s.active() {
+	if ctx.Err() != nil || !s.channelAllowed(ctx) || !s.active() {
 		return zero, badWork
 	}
 	s.seq++

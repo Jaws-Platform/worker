@@ -47,6 +47,12 @@ func (a Auditor) runningHost(ctx context.Context, m Measurements) error {
 	if len(nodes.Failures) != 0 || len(nodes.ContainerInstances) != 1 || aws.ToString(nodes.ContainerInstances[0].ContainerInstanceArn) != m.ContainerInstance || aws.ToString(nodes.ContainerInstances[0].Ec2InstanceId) != m.Host {
 		return drift
 	}
+	if a.Provider.Queues[m.Queue].GuardChannel == isolatedHost {
+		n := nodes.ContainerInstances[0]
+		if !m.ExclusiveHost || n.RunningTasksCount != 1 || n.PendingTasksCount != 0 || !n.AgentConnected || aws.ToString(n.Status) != "ACTIVE" {
+			return drift
+		}
+	}
 	return nil
 }
 

@@ -20,6 +20,7 @@ import (
 // They carry raw identities and timestamps, never a permission to spend,
 // an artifact inventory, a qualification decision or a trainer success flag.
 type Measurements struct {
+	ExclusiveHost                                                                   bool `json:",omitempty"`
 	Cluster                                                                         string
 	Workspace                                                                       string
 	InitialFiles                                                                    int64
@@ -60,13 +61,17 @@ func (a Auditor) sample(ctx context.Context, r api.Request, id string) (Measurem
 	if api.Decode(raw, &m) != nil || len(a.Observer) != ed25519.PublicKeySize {
 		return m, drift
 	}
+	placement, ok := a.Provider.Queues[r.Profile.Queue]
+	if !ok || !placement.validChannel() || (placement.GuardChannel == isolatedHost && !m.ExclusiveHost) {
+		return m, drift
+	}
 	sig := m.Signature
 	m.Signature = nil
 	now := a.Now().Unix()
 	if !ed25519.Verify(a.Observer, api.Signed("measurement", m), sig) || m.At <= 0 || m.At > now || now-m.At > 60 ||
 		m.Account != a.Provider.Account || m.Region != a.Provider.Region || m.Project != a.Provider.Project || m.Queue != r.Profile.Queue ||
 		m.Job != id || !hashPattern.MatchString(a.Controls) || m.Controls != a.Controls ||
-		m.Placement != api.Hash(a.Provider.Queues[r.Profile.Queue]) || m.DiskGiB != r.Profile.DiskGiB || m.Hardware != r.Profile.Instance || m.Market != r.Profile.Market || m.Runtime != r.Profile.Runtime {
+		m.Placement != api.Hash(placement) || m.DiskGiB != r.Profile.DiskGiB || m.Hardware != r.Profile.Instance || m.Market != r.Profile.Market || m.Runtime != r.Profile.Runtime {
 		return m, drift
 	}
 	return m, nil
@@ -141,6 +146,11 @@ func (a Auditor) observe(ctx context.Context, o ObservedJob) (*Observation, erro
 	if api.Decode(raw, &start) != nil || start.ID != o.ID || start.Host != m.Host || start.Start != o.StartedMS/1000 || start.Stop <= start.Start || start.Stop > r.Attempt.Cutoff || start.Stop-start.Start > r.Attempt.Timeout {
 		x.Contradictory, x.LoadFailed = true, true
 		return x, nil
+	}
+	if !terminal && a.Provider.Queues[r.Profile.Queue].GuardChannel == isolatedHost {
+		if err = a.runningHost(ctx, m); err != nil {
+			return nil, err
+		}
 	}
 	x.CleanScratch = m.InitialFiles == 0 && m.Workspace == api.Hash([]string{m.Host, m.Job, r.Correlation})
 	if !x.CleanScratch {
