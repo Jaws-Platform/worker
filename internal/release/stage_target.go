@@ -147,8 +147,9 @@ func (t *stageTarget) decodeHost(raw string) (stage.Host, error) {
 		Outcome  json.RawMessage `json:"outcome"`
 	}
 	h := stage.Host{}
-	// An adapter older than v0.5.0 leaves the last two out, where this one writes null.
-	if len(raw) > 4096 || Decode([]byte(raw), &answer) != nil || answer.Seconds == nil || answer.Outcome == nil ||
+	// An adapter older than v0.5.0 leaves the last two out, where this one
+	// writes null. Unmarshal refuses a member that is not there.
+	if len(raw) > 4096 || Decode([]byte(raw), &answer) != nil ||
 		json.Unmarshal(answer.Seconds, &h.RunningSeconds) != nil || json.Unmarshal(answer.Outcome, &h.Outcome) != nil {
 		return stage.Host{}, errors.New("the host's answer is not what adapter v0.5.0 prints")
 	}
