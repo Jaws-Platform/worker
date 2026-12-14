@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/Jaws-Platform/worker/compare/v0.10.0...v0.11.0) (2026-12-14)
+
+
+### Features
+
+* **runtime:** verify and execute managed gpu attempts with independent workload guards ([#28](https://github.com/Jaws-Platform/worker/issues/28)) ([6175159](https://github.com/Jaws-Platform/worker/commit/6175159eb3bb84e1453692aec84538f8e3ad63da))
+
 ## [0.10.0](https://github.com/Jaws-Platform/worker/compare/v0.9.0...v0.10.0) (2026-12-14)
 
 
