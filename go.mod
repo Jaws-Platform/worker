@@ -3,6 +3,7 @@ module github.com/Jaws-Platform/worker
 go 1.25.0
 
 require (
+	github.com/Jaws-Platform/contract v0.21.0
 	github.com/aws/aws-lambda-go v1.50.0
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.26
