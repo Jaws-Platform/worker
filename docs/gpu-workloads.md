@@ -27,17 +27,33 @@ Record `TaskGoneMS` and `WriterClosedMS` when teardown and writer exclusion are 
 
 The verifier independently re-reads Batch placement and job details. Before startup it resolves the running ECS task and container instance to the measured host. Later it compares the durable startup binding and guard records. The verifier rechecks both qualification jobs, the admission archive, provider bindings, exact checkpoint and negative control. It reads back the conditional evidence write before signing. An identical replay uses the same version and completion time. The model path requires a drained successful job and the exact committed manifest.
 
+## Build the Linux guard and client
+
+From a reviewed Worker revision with a verified Go module cache, build the two Linux executables offline. Select the architecture for the host and container, independently of the Lambda runtime.
+
+```sh
+GOPROXY=off GOWORK=off GOTOOLCHAIN=local make gpu-tools IMAGE_ARCH=amd64
+GOPROXY=off GOWORK=off GOTOOLCHAIN=local make gpu-tools IMAGE_ARCH=arm64
+```
+
+Record the revision, exact toolchain and both SHA-256 digests. Install only the matching binaries from `.build/gpu/linux-<architecture>/` after verifying them against independently trusted pins.
+
+* Run `jaws-gpu-guard` without arguments under the protected host supervisor. It uses the same environment and signal handling as `jaws-worker gpu-guard`. Keep it and its configuration outside the trainer.
+* Put only `jaws-gpu-transfer` in the trainer image. It uses the local socket protocol and depends on no AWS SDK, Lambda runtime or Worker service package. Task identity, metadata access and network isolation remain infrastructure responsibilities.
+
+These local builds do not install services or publish artifacts. Pin the resulting trainer image and requalify any changed workload before dispatch.
+
 ## Trainer interface
 
 Start the guard outside the Batch task under an independent identity. Supply `AWS_BATCH_JOB_ID`, `JAWS_GPU_CORRELATION`, `JAWS_GPU_CONFIG` and a fresh absolute `JAWS_GPU_INPUTS` file path. Its parent must be a short, supervisor-owned private directory with a dedicated trainer group and no trainer write access. Allow socket connections and read-only access to the staged files. Place no other job data there. Stop the task if the guard cannot run. Keep the independent watchdog active during startup and after any process failure.
 
 The fixed entry point waits for the input file. The [staging code](../internal/gpuaws/session.go) verifies each input and restore part, placing them beside the input file under `staged/`. The `index.json` file in that directory lists `Data`, `State` and `Next` with generated names, roles, sizes and SHA-256 values. Resolve names only inside that directory. The input contains the original configuration and permitted identities. Qualification uses the approved fixture in the image. The launcher must check the image's approved executable and fixture pins, load only the listed files, discard failed imports and never resume at a different cursor.
 
-Run `jaws-worker gpu-transfer` in the trainer identity with a JSON [Update](../internal/gpuaws/session.go) on stdin. Supply files as positional arguments in the same order as the parts. The following checkpoint example assumes two enrolled roles. Use the digest of the actual reference update.
+Run `jaws-gpu-transfer` (or the existing `jaws-worker gpu-transfer` command) in the trainer identity with a JSON [Update](../internal/gpuaws/session.go) on stdin. Supply files as positional arguments in the same order as the parts. The following checkpoint example assumes two enrolled roles. Use the digest of the actual reference update.
 
 ```sh
 printf '%s\n' '{"Kind":"checkpoint","Step":8,"Reference":"sha256:REPLACE","Parts":[{"Role":"weights"},{"Role":"optimizer"}]}' |
-  jaws-worker gpu-transfer weights.bin optimizer.bin
+  jaws-gpu-transfer weights.bin optimizer.bin
 ```
 
 * `restore` must be first for a continuation. Supply the exact manifest digest in `Restored`, the verified next cursor in `Step` and the observed reference digest in `Reference`. Supply no files. Qualification must report its required negative control in `Negative`. Withhold other output until acknowledgement.

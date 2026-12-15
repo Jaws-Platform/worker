@@ -9,9 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/signal"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/Jaws-Platform/worker/internal/gpuaws"
@@ -45,9 +43,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "gpu-guard" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := gpuaws.RunGuard(ctx, os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("AWS_BATCH_JOB_ID"), os.Getenv("JAWS_GPU_CORRELATION"), os.Getenv("JAWS_GPU_INPUTS")); err != nil {
+		if err := gpuaws.RunInstalledGuard(); err != nil {
 			log.Fatal(err)
 		}
 		return

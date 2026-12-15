@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	api "github.com/Jaws-Platform/contract/gpu"
@@ -36,6 +38,14 @@ func (i Installation) launcher(ctx context.Context, cfg aws.Config) Launcher {
 	p := Provider{Project: i.Project, Account: i.Account, Region: i.Region, Queues: i.Queues, Batch: batch.NewFromConfig(cfg), Journal: journal,
 		DatasetPrefix: i.DatasetPrefix, Dataset: GPUStore{Client: storage, Bucket: i.DatasetBucket, Owner: i.DatasetAccount}, Artifacts: GPUStore{Client: storage, Bucket: i.Bucket, Owner: i.Account}, Verifier: Verifier{Client: lambda.NewFromConfig(cfg), Function: i.Verifier}}
 	return Launcher{Guard: guard, Provider: &p, Host: i.GuardHost}
+}
+
+// RunInstalledGuard reads only the protected host bootstrap environment.
+// Both executables must stop the workload if their parent terminates.
+func RunInstalledGuard() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return RunGuard(ctx, os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("AWS_BATCH_JOB_ID"), os.Getenv("JAWS_GPU_CORRELATION"), os.Getenv("JAWS_GPU_INPUTS"))
 }
 
 // RunGuard releases one complete manifest in a fresh, supervisor-owned

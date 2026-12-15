@@ -15,6 +15,7 @@ import (
 
 	api "github.com/Jaws-Platform/contract/gpu"
 	"github.com/Jaws-Platform/worker/internal/gpu"
+	"github.com/Jaws-Platform/worker/internal/gputransfer"
 )
 
 // LocalFile names only files created by the guard. Role and order come from
@@ -27,30 +28,17 @@ type Staged struct {
 	Data, State []LocalFile
 	Next        int64
 }
-type Part struct {
-	Role, SHA256 string
-	Bytes        int64
-}
-type Update struct {
-	Kind                string
-	Step                int64
-	Restored, Reference string
-	Negative            bool
-	Checks              map[string]bool
-	Parts               []Part
-}
-type Notice struct {
-	Job, Correlation, Kind, Reference, Restored string
-	Step                                        int64
-	Negative                                    bool
-	Object                                      api.Object
-}
+
+// Keep the supervisor and trainer on the same local wire format.
+type Part = gputransfer.Part
+type Update = gputransfer.Update
+type Notice = gputransfer.Notice
 
 const maxNotices = 1024
-const maxPart = 128 << 20
+const maxPart = gputransfer.MaxPart
 
 var hashPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
-var badWork = errors.New("invalid workload transfer")
+var badWork = gputransfer.ErrInvalid
 
 type Session struct {
 	Input           api.Inputs
