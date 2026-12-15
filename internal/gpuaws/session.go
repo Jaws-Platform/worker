@@ -123,7 +123,8 @@ func (s *Session) releaseAllowed(ctx context.Context) bool {
 	}
 	now := l.Guard.Now().Unix()
 	_, err = e.Policy.Start(s.permit.Receipt, s.permit.Attempt, now)
-	return err == nil && s.Timer.StopAt-now >= s.permit.Receipt.Plan.Binding.Minimum
+	placement := l.Provider.Queues[s.permit.Receipt.Plan.Profile.Queue]
+	return err == nil && now >= s.Timer.Started && !placement.startupExpired(s.Timer.Started, now) && s.Timer.StopAt-now >= s.permit.Receipt.Plan.Binding.Minimum
 }
 
 func (s *Session) stage(ctx context.Context, dir string) error {

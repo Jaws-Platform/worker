@@ -175,3 +175,28 @@ func TestGuardStartupWindow(t *testing.T) {
 		t.Fatal("lost host not stopped")
 	}
 }
+
+func TestChannelReceiptBoundToStartup(t *testing.T) {
+	p := Placement{GuardChannel: isolatedHost}
+	req := api.Request{Correlation: api.Hash("attempt"), Inputs: api.Hash("inputs")}
+	original := channelReceipt{Job: "job", Host: "host", Correlation: req.Correlation, Inputs: req.Inputs, Started: 100, Released: 124}
+	valid := func(v channelReceipt) bool { return v.matches(p, "job", "host", req, 100, 125) }
+	if !valid(original) {
+		t.Fatal("timely channel rejected")
+	}
+	for name, change := range map[string]func(*channelReceipt){
+		"job":             func(v *channelReceipt) { v.Job = "other" },
+		"host":            func(v *channelReceipt) { v.Host = "other" },
+		"correlation":     func(v *channelReceipt) { v.Correlation = api.Hash("other") },
+		"inputs":          func(v *channelReceipt) { v.Inputs = api.Hash("other") },
+		"different start": func(v *channelReceipt) { v.Started++ },
+		"before startup":  func(v *channelReceipt) { v.Released = 99 },
+		"too late":        func(v *channelReceipt) { v.Released = 125 },
+	} {
+		changed := original
+		change(&changed)
+		if valid(changed) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}

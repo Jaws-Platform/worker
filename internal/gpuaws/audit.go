@@ -165,6 +165,21 @@ func (a Auditor) observe(ctx context.Context, o ObservedJob) (*Observation, erro
 		x.LoadFailed = true
 		return x, nil
 	}
+	// A guard can die after claiming startup but before making the
+	// channel usable. Only enforce this running-job check after the grace
+	// period. Historical terminal evidence uses the original notice format.
+	placement := a.Provider.Queues[r.Profile.Queue]
+	if !terminal && placement.startupExpired(start.Start, observedAt) {
+		raw, err := a.Provider.Journal.Read(noticeKey(r.Correlation, 0))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, gpu.ErrVerifierUnavailable
+		}
+		var ack channelReceipt
+		if err != nil || api.Decode(raw, &ack) != nil || !ack.matches(placement, o.ID, m.Host, r, start.Start, observedAt) {
+			x.LoadFailed = true
+			return x, nil
+		}
+	}
 	x.Restoring = r.Attempt.Restore != nil
 	for n := 1; n <= maxNotices; n++ {
 		data, err := a.Provider.Journal.Read(noticeKey(r.Correlation, n))
