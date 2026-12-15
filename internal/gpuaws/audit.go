@@ -127,6 +127,9 @@ func (a Auditor) observe(ctx context.Context, o ObservedJob) (*Observation, erro
 	}
 	// Fail closed if the startup journal is missing. The first read is
 	// necessarily before startup and may only grant access to the guard.
+	// Timestamp the observation before reading. A slow reply to an early
+	// read must not be mistaken for a missing guard after the deadline.
+	observedAt := a.Now().Unix()
 	raw, err := a.Provider.Journal.Read("start/" + r.Correlation)
 	if errors.Is(err, fs.ErrNotExist) {
 		if !terminal {
@@ -137,8 +140,8 @@ func (a Auditor) observe(ctx context.Context, o ObservedJob) (*Observation, erro
 				return nil, drift
 			}
 		}
-		x.Restoring = r.Attempt.Restore != nil && !terminal
-		x.LoadFailed = terminal
+		x.LoadFailed = terminal || a.Provider.Queues[r.Profile.Queue].startupExpired(o.StartedMS/1000, observedAt)
+		x.Restoring = r.Attempt.Restore != nil && !x.LoadFailed
 		return x, nil
 	}
 	if err != nil {
@@ -369,7 +372,7 @@ func (a Auditor) check(ctx context.Context, q EvidenceRequest, out *EvidenceRepl
 		}
 		out.Observation = facts
 		return nil
-	case "placement":
+	case "placement", "placement-ready":
 		var v PlacementRequest
 		if api.Decode(q.Payload, &v) != nil || !a.Provider.bound(v.Request) || !reflect.DeepEqual(v.Placement, a.Provider.Queues[v.Request.Profile.Queue]) {
 			return drift
@@ -399,7 +402,11 @@ func (a Auditor) check(ctx context.Context, q EvidenceRequest, out *EvidenceRepl
 		if m.Conflict {
 			return drift
 		}
-		return nil
+		// Derive the target from the signed, independently loaded enrollment.
+		// Even legacy placement calls must reach the pinned inspector.
+		b := e.Policy.Binding
+		_, err = a.Inspector.check(ctx, "ready", b.Project, inspectionTarget{Account: b.AccountID, Region: b.Region, Bucket: b.Bucket, Image: b.Trainer.Image})
+		return err
 	case "attest":
 		var v AttestationRequest
 		if api.Decode(q.Payload, &v) != nil {

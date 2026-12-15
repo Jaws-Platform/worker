@@ -23,6 +23,13 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) == 2 && os.Args[1] == "gpu-inspector-check" {
+		if gpuaws.CheckInspector(context.Background(), os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("PROJECT"), os.Getenv("AWS_REGION")) != nil {
+			log.Fatal("GPU inspector readiness check failed")
+		}
+		fmt.Println("GPU inspector negative control passed")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "gpu-observe" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

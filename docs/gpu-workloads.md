@@ -52,6 +52,20 @@ Supply `Project`, `Region`, `Account`, artifact `Bucket`, pinned trainer `Image`
 
 The program reads [CheckInput](../internal/gpuaws/inspect.go) JSON on stdin and writes one JSON `CheckReport` within 4 KiB on stdout. Bind `Digest` to the Contract hash of the decoded input. Successful model loading must return both `Loaded` and `Compatible`. A restore must also reproduce the exact `Next` and `Reference`. The inspector removes the first required part and repeats the restore check. Explicit `Rejected` with no successful fields is required. A crash or timeout never counts as rejection. Keep the inspector within four seconds and verifier within 5.5 seconds. The client waits six seconds. Measure actual throughput and cold starts before activation.
 
+### Check the installed inspector before dispatch
+
+Run the following command as the inspector user with the same read-only files, environment and scratch space used by the service. Supply a trusted configuration and pinned checker. The command executes that program, so run it inside the same restricted environment. The Worker needs no SDK credentials for this local test.
+
+```sh
+PROJECT=rook AWS_REGION=us-west-2 JAWS_GPU_CONFIG=/mnt/jaws/inspector.json jaws-worker gpu-inspector-check
+```
+
+The inspector checks the program at cold start and before every invocation. Use a clean absolute path to a nonempty regular executable with no set-ID bits and no group or world write permission. A symlink at the leaf is refused. Keep the whole tree, dependencies and configuration immutable to both the task and the runtime. The digest check alone cannot protect a mutable filesystem.
+
+Before staging each new launch, the Worker requires a `placement-ready` response from the numbered verifier. This includes both qualification phases, initial training and every recovery. The verifier checks placement and sends the enrolled project, account, region, artifact bucket and trainer image to the independently pinned inspector. The inspector must match them to its installation. It runs a negative restore control with a fresh SHA-256 challenge in `Plan`, empty `Format`, empty configuration object, zero step and an empty file list. Require exit zero and the exact input digest with only `Rejected` true. Timeouts, malformed replies and positive fields block dispatch. No storage read, pass or model verdict is issued by this probe. A checker that rejects every input still fails actual restore qualification.
+
+Keep admission closed during upgrades. Install and test the checker and numbered inspector first, then the verifier, then the Worker, guard and watchdog. A new Worker never falls back to the previous placement action. The updated verifier also probes the inspector on legacy placement calls. Test the negative control against each package before activation. Preserve working observation and shutdown services for in-flight operations during rollback.
+
 None of the above provisions credentials, a host agent, a scheduler, a trainer image or cloud resources. Verify IAM isolation, storage policies, host telemetry accuracy, watchdog latency and the real model checker separately before activation.
 
 ## Dedicated host guard channel
@@ -84,6 +98,6 @@ All observers for a workload account and region must share a protected, versione
 
 Permit only the observer to create the exact host record with `If-None-Match: *`. Permit the observer and verifier to read it. Deny overwrites, delete markers, deletion of any version, lifecycle expiry and version suspension. Preserve this namespace independently of mutable samples. Keep it inaccessible to the task and guard. The bucket policy must enforce these rules even when a role has broader permissions.
 
-While a mounted task runs, the local supervisor polls identity every three seconds with an eight-second observation deadline alongside the existing independent cutoff. An inconclusive or conflicting active observation cancels the channel and requests a stop. On shutdown the guard restricts the directory to its owner. The external watchdog requests a stop if the running task lacks verified host identity after the 25-second startup window. Do not infer completed shutdown from a stop request.
+While a mounted task runs, the local supervisor polls identity every three seconds with an eight-second observation deadline alongside the existing independent cutoff. An inconclusive or conflicting active observation cancels the channel and requests a stop. On shutdown the guard restricts the directory to its owner. For isolated hosts the startup window is 25 seconds from provider RUNNING. A valid host lets the guard authenticate, but the verifier also needs its matching one-use startup record and clean workspace. A late guard cannot release inputs. Once this window closes, the external watchdog requests a stop on observing absent host or startup evidence. Ordinary Worker reconciliation also requests a stop when the verifier confirms missing startup. Polling and provider latency affect actual stop time. A startup record alone cannot demonstrate continuous guard health. Do not infer completed shutdown from a stop request.
 
 These checks can reject a second assignment and detect loss of evidence. They cannot prevent a scheduler from placing another process on the host, invalidate a previously opened file descriptor or revoke bytes already read. Require infrastructure-enforced exclusivity, protected continuous telemetry, independent stopping and final retirement before considering this mode for a live site.

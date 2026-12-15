@@ -56,7 +56,7 @@ func (s *Session) exchange(ctx context.Context, c net.Conn) error {
 }
 
 func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
-	startup, cancel := context.WithTimeout(ctx, 25*time.Second)
+	startup, cancel := context.WithTimeout(ctx, guardStartupWindow)
 	defer cancel()
 	parent := filepath.Dir(dest)
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {

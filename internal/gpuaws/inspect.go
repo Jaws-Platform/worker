@@ -51,23 +51,36 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return b.data.Write(p)
 }
 
-func (i Inspector) run(ctx context.Context, dir string, x CheckInput) (CheckReport, error) {
-	var out CheckReport
-	if !filepath.IsAbs(i.Program) || !hashPattern.MatchString(i.Digest) {
-		return out, badWork
+func (i Inspector) verifyProgram() error {
+	if !filepath.IsAbs(i.Program) || filepath.Clean(i.Program) != i.Program || !hashPattern.MatchString(i.Digest) {
+		return badWork
 	}
 	info, err := os.Lstat(i.Program)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
-		return out, badWork
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0022 != 0 ||
+		info.Mode().Perm()&0111 == 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return badWork
 	}
 	f, err := os.Open(i.Program)
 	if err != nil {
-		return out, err
+		return err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || info.Mode() != opened.Mode() {
+		f.Close()
+		return badWork
 	}
 	h := sha256.New()
 	_, err = io.Copy(h, f)
 	if errors.Join(err, f.Close()) != nil || fmt.Sprintf("sha256:%x", h.Sum(nil)) != i.Digest {
-		return out, badWork
+		return badWork
+	}
+	return nil
+}
+
+func (i Inspector) run(ctx context.Context, dir string, x CheckInput) (CheckReport, error) {
+	var out CheckReport
+	if err := i.verifyProgram(); err != nil {
+		return out, err
 	}
 	cmd := exec.CommandContext(ctx, i.Program)
 	cmd.Dir = dir
@@ -76,7 +89,7 @@ func (i Inspector) run(ctx context.Context, dir string, x CheckInput) (CheckRepo
 	var output bounded
 	cmd.Stdout = &output
 	cmd.WaitDelay = time.Second
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		return out, err
 	}
 	if api.Decode(output.data.Bytes(), &out) != nil || out.Digest != api.Hash(x) {
@@ -89,6 +102,17 @@ func (i Inspector) Handle(ctx context.Context, raw json.RawMessage) (EvidenceRep
 	q, out, err := decodeEnvelope(raw, i.Project)
 	if err != nil {
 		return out, err
+	}
+	if q.Action == "ready" {
+		var target inspectionTarget
+		if api.Decode(q.Payload, &target) != nil || target != i.target() {
+			return out, nil
+		}
+		if err = i.probe(ctx); err != nil {
+			return out, err
+		}
+		out.Verified = true
+		return out, nil
 	}
 	var v Inspection
 	if api.Decode(q.Payload, &v) != nil {
@@ -194,7 +218,7 @@ func (i Inspector) check(ctx context.Context, kind string, v Inspection) error {
 		if err != nil {
 			return err
 		}
-		if !negative.Rejected || negative.Loaded || negative.Compatible || negative.Next != 0 || negative.Reference != "" {
+		if !negative.rejection() {
 			return drift
 		}
 	}

@@ -102,6 +102,7 @@ func NewWatchdog(ctx context.Context, path, project, region string) (Handler, er
 }
 
 func (l Launcher) Inspect(ctx context.Context, id string) error {
+	observedAt := l.Guard.Now().Unix()
 	j, err := l.Provider.Describe(ctx, id)
 	if err != nil {
 		return err
@@ -123,9 +124,8 @@ func (l Launcher) Inspect(ctx context.Context, id string) error {
 		stop = !errors.Is(err, os.ErrNotExist)
 	}
 	if j.State == "running" {
-		// Allow initial telemetry to arrive, then stop a mounted task that
-		// has lost independently verified host identity even if the guard died.
-		if l.Provider.Queues[j.Request.Profile.Queue].GuardChannel == isolatedHost && j.Host == "" && now-j.Started >= 25 {
+		// A healthy host without a matching guard startup is also unsafe.
+		if l.Provider.Queues[j.Request.Profile.Queue].missingGuard(j, observedAt) {
 			stop = true
 		}
 		stop = stop || j.Started == 0 || j.Started > now || now-j.Started >= a.Timeout || j.LoadFailed || j.Contradictory

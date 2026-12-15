@@ -16,12 +16,24 @@ import (
 // dedicated, one-use EC2 host can offer this channel. The observer separately
 // attests exclusive use before the guard releases anything to the trainer.
 const (
-	isolatedHost = "isolated-host-v1"
-	channelRoot  = "/run/jaws-gpu"
-	channelName  = "jaws-guard"
-	channelGroup = 65532
-	trainerUser  = "65532:65532"
+	guardStartupWindow = 25 * time.Second
+	isolatedHost       = "isolated-host-v1"
+	channelRoot        = "/run/jaws-gpu"
+	channelName        = "jaws-guard"
+	channelGroup       = 65532
+	trainerUser        = "65532:65532"
 )
+
+// The window starts at provider RUNNING, not when a delayed event arrives.
+func (p Placement) startupExpired(started, now int64) bool {
+	return p.GuardChannel == isolatedHost && now-started >= int64(guardStartupWindow/time.Second)
+}
+
+// CleanScratch is only attested after matching the one-use startup record.
+// Host identity alone is available earlier so the guard can authenticate.
+func (p Placement) missingGuard(j gpu.Job, now int64) bool {
+	return p.startupExpired(j.Started, now) && (j.Host == "" || !j.CleanScratch)
+}
 
 func (p Placement) validChannel() bool {
 	return p.GuardChannel == "" || p.GuardChannel == isolatedHost

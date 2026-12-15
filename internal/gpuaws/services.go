@@ -30,18 +30,27 @@ type InspectionConfig struct {
 	Project, Region, Account, Bucket, Image, Program, Digest string
 }
 
-func NewInspector(ctx context.Context, path, project, region string) (EvidenceHandler, error) {
+func loadInspector(path, project, region string) (Inspector, error) {
 	var i InspectionConfig
 	raw, err := os.ReadFile(path)
 	if err != nil || api.Decode(raw, &i) != nil || i.Project != project || i.Region != region || !api.Label.MatchString(project) || !api.Label.MatchString(region) ||
 		!accountID.MatchString(i.Account) || !api.Label.MatchString(i.Bucket) || !hashPattern.MatchString(i.Image) || !hashPattern.MatchString(i.Digest) {
+		return Inspector{}, drift
+	}
+	return Inspector{Project: project, Account: i.Account, Region: region, Image: i.Image, Program: i.Program, Digest: i.Digest,
+		Store: GPUStore{Bucket: i.Bucket, Owner: i.Account}}, nil
+}
+
+func NewInspector(ctx context.Context, path, project, region string) (EvidenceHandler, error) {
+	inspector, err := loadInspector(path, project, region)
+	if err != nil || inspector.verifyProgram() != nil {
 		return nil, drift
 	}
 	cfg, err := (Installation{Region: region}).config(ctx)
 	if err != nil {
 		return nil, err
 	}
-	inspector := Inspector{Project: project, Account: i.Account, Region: region, Image: i.Image, Program: i.Program, Digest: i.Digest, Store: GPUStore{s3.NewFromConfig(cfg), i.Bucket, i.Account}}
+	inspector.Store.Client = s3.NewFromConfig(cfg)
 	return func(ctx context.Context, raw json.RawMessage) (EvidenceReply, error) {
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
