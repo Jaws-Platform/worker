@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0](https://github.com/Jaws-Platform/worker/compare/v0.13.0...v0.14.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** remove the ssm, promotion and canary modes ([#34](https://github.com/Jaws-Platform/worker/issues/34))
+
+### Features
+
+* **runtime:** remove the ssm, promotion and canary modes ([#34](https://github.com/Jaws-Platform/worker/issues/34)) ([e7aa84f](https://github.com/Jaws-Platform/worker/commit/e7aa84f268f7b90f0b33f55d1da26dcfac27a33b))
+
 ## [0.13.0](https://github.com/Jaws-Platform/worker/compare/v0.12.0...v0.13.0) (2026-12-14)
 
 
