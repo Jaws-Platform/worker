@@ -43,7 +43,7 @@ func TestIsolatedHostSocket(t *testing.T) {
 	if err = os.Chmod(sock, 0660); err != nil {
 		t.Fatal(err)
 	}
-	if err = releaseInputs(filepath.Join(channelRoot, "inputs.json"), api.Inputs{Project: "rook"}, func() bool { return true }); err != nil {
+	if err = releaseInputs(filepath.Join(channelRoot, "inputs.json"), api.Inputs{Project: "rook", Recovery: "synthetic/fixture/1/"}, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	if channelDirectory(channelRoot) {
@@ -75,7 +75,32 @@ func TestIsolatedHostSocket(t *testing.T) {
 		t.Fatal("payload mismatch")
 	}
 	// Framing receipt only. This transport test has no permit, storage or credentials.
-	if _, err = conn.Write(api.Bytes(Notice{Job: "fixture", Correlation: api.Hash("local"), Kind: u.Kind, Step: u.Step, Reference: u.Reference})); err != nil {
+	if _, err = conn.Write(api.Bytes(Notice{Job: "fixture", Correlation: api.Hash("local"), Kind: u.Kind, Step: u.Step, Reference: u.Reference, Object: api.Object{Role: "checkpoint", Key: "synthetic/fixture/1/8/manifest.json", Version: "fixture", SHA256: api.Sum(payload), Bytes: int64(len(payload))}})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPinnedProgramSurvivesReplacement(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "checker")
+	original := []byte("#!/bin/sh\nprintf verified\n")
+	if err := os.WriteFile(name, original, 0500); err != nil {
+		t.Fatal(err)
+	}
+	i := Inspector{Program: name, Digest: api.Sum(original)}
+	f, err := i.openProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err = os.WriteFile(name+".other", []byte("#!/bin/sh\nprintf wrong\n"), 0500); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(name+".other", name); err != nil {
+		t.Fatal(err)
+	}
+	out, err := checkerCommand(t.Context(), f).Output()
+	if err != nil || string(out) != "verified" || i.verifyProgram() == nil {
+		t.Fatalf("checker replacement: %q %v", out, err)
 	}
 }

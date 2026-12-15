@@ -27,17 +27,33 @@ Record `TaskGoneMS` and `WriterClosedMS` when teardown and writer exclusion are 
 
 The verifier independently re-reads Batch placement and job details. Before startup it resolves the running ECS task and container instance to the measured host. Later it compares the durable startup binding and guard records. The verifier rechecks both qualification jobs, the admission archive, provider bindings, exact checkpoint and negative control. It reads back the conditional evidence write before signing. An identical replay uses the same version and completion time. The model path requires a drained successful job and the exact committed manifest.
 
+## Build the Linux guard and client
+
+From a reviewed Worker revision with a verified Go module cache, build the two Linux executables offline. Select the architecture for the host and container, independently of the Lambda runtime.
+
+```sh
+GOPROXY=off GOWORK=off GOTOOLCHAIN=local make gpu-tools IMAGE_ARCH=amd64
+GOPROXY=off GOWORK=off GOTOOLCHAIN=local make gpu-tools IMAGE_ARCH=arm64
+```
+
+Record the revision, exact toolchain and both SHA-256 digests. Install only the matching binaries from `.build/gpu/linux-<architecture>/` after verifying them against independently trusted pins.
+
+* Run `jaws-gpu-guard` without arguments under the protected host supervisor. It uses the same environment and signal handling as `jaws-worker gpu-guard`. Keep it and its configuration outside the trainer.
+* Put only `jaws-gpu-transfer` in the trainer image. It uses the local socket protocol and depends on no AWS SDK, Lambda runtime or Worker service package. It requires the Batch-provided `AWS_BATCH_JOB_ID` and the Worker-supplied `JAWS_GPU_CORRELATION` and matches both before printing a notice. Supply the absolute path of the guard's regular, immutable inputs file in `JAWS_GPU_INPUTS`. For a checkpoint or model the new client also checks the manifest role, exact key under that attempt, digest format, size and version. A restore acknowledgement instead binds the previous manifest digest and next step. The client does not retrieve objects or verify model compatibility. Existing callers of `jaws-worker gpu-transfer` should continue to check these fields themselves. Task identity, metadata access and network isolation remain infrastructure responsibilities.
+
+These local builds do not install services or publish artifacts. Pin the resulting trainer image and requalify any changed workload before dispatch.
+
 ## Trainer interface
 
 Start the guard outside the Batch task under an independent identity. Supply `AWS_BATCH_JOB_ID`, `JAWS_GPU_CORRELATION`, `JAWS_GPU_CONFIG` and a fresh absolute `JAWS_GPU_INPUTS` file path. Its parent must be a short, supervisor-owned private directory with a dedicated trainer group and no trainer write access. Allow socket connections and read-only access to the staged files. Place no other job data there. Stop the task if the guard cannot run. Keep the independent watchdog active during startup and after any process failure.
 
 The fixed entry point waits for the input file. The [staging code](../internal/gpuaws/session.go) verifies each input and restore part, placing them beside the input file under `staged/`. The `index.json` file in that directory lists `Data`, `State` and `Next` with generated names, roles, sizes and SHA-256 values. Resolve names only inside that directory. The input contains the original configuration and permitted identities. Qualification uses the approved fixture in the image. The launcher must check the image's approved executable and fixture pins, load only the listed files, discard failed imports and never resume at a different cursor.
 
-Run `jaws-worker gpu-transfer` in the trainer identity with a JSON [Update](../internal/gpuaws/session.go) on stdin. Supply files as positional arguments in the same order as the parts. The following checkpoint example assumes two enrolled roles. Use the digest of the actual reference update.
+Run `jaws-gpu-transfer` (or the existing `jaws-worker gpu-transfer` command) in the trainer identity with a JSON [Update](../internal/gpuaws/session.go) on stdin. Supply files as positional arguments in the same order as the parts. The following checkpoint example assumes two enrolled roles. Use the digest of the actual reference update.
 
 ```sh
 printf '%s\n' '{"Kind":"checkpoint","Step":8,"Reference":"sha256:REPLACE","Parts":[{"Role":"weights"},{"Role":"optimizer"}]}' |
-  jaws-worker gpu-transfer weights.bin optimizer.bin
+  jaws-gpu-transfer weights.bin optimizer.bin
 ```
 
 * `restore` must be first for a continuation. Supply the exact manifest digest in `Restored`, the verified next cursor in `Step` and the observed reference digest in `Reference`. Supply no files. Qualification must report its required negative control in `Negative`. Withhold other output until acknowledgement.
@@ -51,6 +67,20 @@ The client computes sizes and digests and checks any supplied pins. The guard ac
 Supply `Project`, `Region`, `Account`, artifact `Bucket`, pinned trainer `Image`, absolute checker `Program` and its SHA-256 `Digest` in the inspector configuration. Install a trusted read-only checker built for the particular format. Run it in a separate restricted execution identity. The inspector verifies the manifest and streams the pinned parts into a fresh directory. It invokes the program directly in that directory with a minimal environment. It never executes a file from the candidate.
 
 The program reads [CheckInput](../internal/gpuaws/inspect.go) JSON on stdin and writes one JSON `CheckReport` within 4 KiB on stdout. Bind `Digest` to the Contract hash of the decoded input. Successful model loading must return both `Loaded` and `Compatible`. A restore must also reproduce the exact `Next` and `Reference`. The inspector removes the first required part and repeats the restore check. Explicit `Rejected` with no successful fields is required. A crash or timeout never counts as rejection. Keep the inspector within four seconds and verifier within 5.5 seconds. The client waits six seconds. Measure actual throughput and cold starts before activation.
+
+### Check the installed inspector before dispatch
+
+Run the following command as the inspector user with the same read-only files, environment and scratch space used by the service. Supply a trusted configuration and pinned checker. The command executes that program, so run it inside the same restricted environment. The Worker needs no SDK credentials for this local test.
+
+```sh
+PROJECT=rook AWS_REGION=us-west-2 JAWS_GPU_CONFIG=/mnt/jaws/inspector.json jaws-worker gpu-inspector-check
+```
+
+The inspector checks the program at cold start and before every invocation. Use a clean absolute path to a nonempty regular executable with no set-ID bits and no group or world write permission. A symlink at the leaf is refused. Keep the whole tree, dependencies and configuration immutable to both the task and the runtime. On Linux the inspector executes its verified file descriptor via `/proc/self/fd/3`. Mount procfs and test packages in that exact runtime. Scripts must tolerate a descriptor path as their entry point. A missing descriptor path fails the probe. The local macOS command relies on the immutable installation path. Neither mechanism protects a writable executable or its dependencies.
+
+Before staging each new launch, the Worker requires a `placement-ready` response from the numbered verifier. This includes both qualification phases, initial training and every recovery. The verifier checks placement and sends the enrolled project, account, region, artifact bucket and trainer image to the independently pinned inspector. The inspector must match them to its installation. It runs a negative restore control with a fresh SHA-256 challenge in `Plan`, empty `Format`, empty configuration object, zero step and an empty file list. Require exit zero and the exact input digest with only `Rejected` true. Timeouts, malformed replies and positive fields block dispatch. No storage read, pass or model verdict is issued by this probe. A checker that rejects every input still fails actual restore qualification.
+
+Keep admission closed during upgrades. Install and test the checker and numbered inspector first, then the verifier, then the Worker, guard and watchdog. A new Worker never falls back to the previous placement action. The updated verifier also probes the inspector on legacy placement calls. Test the negative control against each package before activation. Preserve working observation and shutdown services for in-flight operations during rollback.
 
 None of the above provisions credentials, a host agent, a scheduler, a trainer image or cloud resources. Verify IAM isolation, storage policies, host telemetry accuracy, watchdog latency and the real model checker separately before activation.
 
@@ -84,6 +114,14 @@ All observers for a workload account and region must share a protected, versione
 
 Permit only the observer to create the exact host record with `If-None-Match: *`. Permit the observer and verifier to read it. Deny overwrites, delete markers, deletion of any version, lifecycle expiry and version suspension. Preserve this namespace independently of mutable samples. Keep it inaccessible to the task and guard. The bucket policy must enforce these rules even when a role has broader permissions.
 
-While a mounted task runs, the local supervisor polls identity every three seconds with an eight-second observation deadline alongside the existing independent cutoff. An inconclusive or conflicting active observation cancels the channel and requests a stop. On shutdown the guard restricts the directory to its owner. The external watchdog requests a stop if the running task lacks verified host identity after the 25-second startup window. Do not infer completed shutdown from a stop request.
+### Confirm the isolated channel is usable
+
+On an isolated host the entire setup must fit within the existing 25-second window from provider RUNNING. Measure dataset staging, restore, verification and object store latency before selecting a workload. If the site cannot meet this limit, keep it disabled.
+
+The guard first reserves startup with `start/CORRELATION`. Only after the staged inputs are verified, the socket is listening and the inputs file has been published does the guard conditionally create `run/CORRELATION/0`. This receipt identifies the job, host, correlation, input digest, start and release time. Grant only the guard create-once access and the verifier read access to slot zero. Preserve the existing artifact notice sequence from one onward. A write error stops the guard without retry. Once the window closes, active observations must find the exact matching receipt. Terminal evidence retains the original format for historical review.
+
+Drain running isolated jobs before upgrading. Earlier guards do not produce slot zero. Verify the numbered verifier and guard pair before opening admission. This receipt does not monitor process health after startup.
+
+While a mounted task runs, the local supervisor polls identity every three seconds with an eight-second observation deadline alongside the existing independent cutoff. An inconclusive or conflicting active observation cancels the channel and requests a stop. On shutdown the guard restricts the directory to its owner. At the end of the window the external watchdog requests a stop on observing absent host or startup evidence. Ordinary Worker reconciliation also requests a stop when the verifier confirms missing startup. Polling and provider latency affect actual stop time. A startup record alone cannot demonstrate continuous guard health. Do not infer completed shutdown from a stop request.
 
 These checks can reject a second assignment and detect loss of evidence. They cannot prevent a scheduler from placing another process on the host, invalidate a previously opened file descriptor or revoke bytes already read. Require infrastructure-enforced exclusivity, protected continuous telemetry, independent stopping and final retirement before considering this mode for a live site.

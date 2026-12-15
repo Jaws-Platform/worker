@@ -9,9 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/signal"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/Jaws-Platform/worker/internal/gpuaws"
@@ -23,6 +21,13 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) == 2 && os.Args[1] == "gpu-inspector-check" {
+		if gpuaws.CheckInspector(context.Background(), os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("PROJECT"), os.Getenv("AWS_REGION")) != nil {
+			log.Fatal("GPU inspector readiness check failed")
+		}
+		fmt.Println("GPU inspector negative control passed")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "gpu-observe" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -38,9 +43,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "gpu-guard" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if err := gpuaws.RunGuard(ctx, os.Getenv("JAWS_GPU_CONFIG"), os.Getenv("AWS_BATCH_JOB_ID"), os.Getenv("JAWS_GPU_CORRELATION"), os.Getenv("JAWS_GPU_INPUTS")); err != nil {
+		if err := gpuaws.RunInstalledGuard(); err != nil {
 			log.Fatal(err)
 		}
 		return

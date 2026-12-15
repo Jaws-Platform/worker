@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	api "github.com/Jaws-Platform/contract/gpu"
 	"github.com/Jaws-Platform/worker/internal/gpu"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/batch/types"
@@ -16,12 +17,55 @@ import (
 // dedicated, one-use EC2 host can offer this channel. The observer separately
 // attests exclusive use before the guard releases anything to the trainer.
 const (
-	isolatedHost = "isolated-host-v1"
-	channelRoot  = "/run/jaws-gpu"
-	channelName  = "jaws-guard"
-	channelGroup = 65532
-	trainerUser  = "65532:65532"
+	guardStartupWindow = 25 * time.Second
+	isolatedHost       = "isolated-host-v1"
+	channelRoot        = "/run/jaws-gpu"
+	channelName        = "jaws-guard"
+	channelGroup       = 65532
+	trainerUser        = "65532:65532"
 )
+
+// The window starts at provider RUNNING, not when a delayed event arrives.
+func (p Placement) startupExpired(started, now int64) bool {
+	return p.GuardChannel == isolatedHost && now-started >= int64(guardStartupWindow/time.Second)
+}
+
+// CleanScratch is only attested after matching the one-use startup record.
+// Host identity alone is available earlier so the guard can authenticate.
+func (p Placement) missingGuard(j gpu.Job, now int64) bool {
+	return p.startupExpired(j.Started, now) && (j.Host == "" || !j.CleanScratch)
+}
+
+// Slot zero is a supervisor-only acknowledgement. Artifact notices start
+// at one. The initial start record alone precedes staging and socket setup.
+type channelReceipt struct {
+	Job, Host, Correlation, Inputs string
+	Started, Released              int64
+}
+
+func (v channelReceipt) matches(p Placement, id, host string, r api.Request, started, now int64) bool {
+	return v.Job == id && v.Host == host && v.Correlation == r.Correlation && v.Inputs == r.Inputs &&
+		v.Started == started && v.Released >= started && v.Released <= now && !p.startupExpired(started, v.Released)
+}
+
+func (s *Session) acknowledgeChannel(ctx context.Context) error {
+	l := s.launcher
+	r := s.permit.Receipt.Launch(s.permit.Attempt)
+	stamp := channelReceipt{Job: s.Timer.ID, Host: l.Host, Correlation: r.Correlation, Inputs: r.Inputs, Started: s.Timer.Started, Released: l.Guard.Now().Unix()}
+	placement := l.Provider.Queues[r.Profile.Queue]
+	journal, ok := l.Guard.Journal.(GPUJournal)
+	if !ok || !journal.Supervisor || placement.GuardChannel != isolatedHost || ctx.Err() != nil || stamp.Released < stamp.Started || placement.startupExpired(stamp.Started, stamp.Released) {
+		return badWork
+	}
+	journal.Context = ctx
+	if err := journal.Create(noticeKey(r.Correlation, 0), api.Bytes(stamp)); err != nil {
+		return err
+	}
+	if ctx.Err() != nil || placement.startupExpired(stamp.Started, l.Guard.Now().Unix()) {
+		return badWork
+	}
+	return nil
+}
 
 func (p Placement) validChannel() bool {
 	return p.GuardChannel == "" || p.GuardChannel == isolatedHost

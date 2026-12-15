@@ -56,7 +56,7 @@ func (s *Session) exchange(ctx context.Context, c net.Conn) error {
 }
 
 func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
-	startup, cancel := context.WithTimeout(ctx, 25*time.Second)
+	startup, cancel := context.WithTimeout(ctx, guardStartupWindow)
 	defer cancel()
 	parent := filepath.Dir(dest)
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
@@ -92,7 +92,15 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	if err == nil && session.permit.Receipt.Launch(session.permit.Attempt).Inputs != api.Hash(x) {
 		err = badWork
 	}
-	if err == nil && l.Provider.Queues[session.permit.Receipt.Plan.Profile.Queue].GuardChannel == isolatedHost {
+	setup := run
+	mounted := err == nil && l.Provider.Queues[session.permit.Receipt.Plan.Profile.Queue].GuardChannel == isolatedHost
+	if mounted {
+		// Bound staging by the remaining startup interval. Do not grant a
+		// second window when the guard first saw a delayed RUNNING event.
+		remaining := time.Unix(t.Started, 0).Add(guardStartupWindow).Sub(l.Guard.Now())
+		var finish context.CancelFunc
+		setup, finish = context.WithTimeout(run, remaining)
+		defer finish()
 		if dest != channelRoot+"/inputs.json" || !channelDirectory(parent) {
 			err = badWork
 		} else {
@@ -104,7 +112,7 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 		}
 	}
 	if err == nil {
-		err = session.stage(run, filepath.Join(parent, "staged"))
+		err = session.stage(setup, filepath.Join(parent, "staged"))
 	}
 	socket := filepath.Join(parent, "commit.sock")
 	var listener *net.UnixListener
@@ -117,8 +125,11 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	}
 	if err == nil {
 		err = releaseInputs(dest, x, func() bool {
-			return session.releaseAllowed(run)
+			return session.releaseAllowed(setup)
 		})
+	}
+	if err == nil && mounted {
+		err = session.acknowledgeChannel(setup)
 	}
 	if err == nil {
 		cancel()

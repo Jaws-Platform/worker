@@ -33,8 +33,18 @@ func (l Launcher) Start(ctx context.Context, id, correlation string) (api.Inputs
 	if !l.localHost(j) {
 		return api.Inputs{}, gpu.Supervisor{}, drift
 	}
+	placement := l.Provider.Queues[j.Request.Profile.Queue]
+	if placement.startupExpired(j.Started, l.Guard.Now().Unix()) {
+		return api.Inputs{}, gpu.Supervisor{}, drift
+	}
 	j.State = "starting"
-	return l.Guard.Start(ctx, l.Provider, j)
+	inputs, timer, err := l.Guard.Start(ctx, l.Provider, j)
+	// Slow storage might have crossed the boundary during the one-use write.
+	// Never return inputs in that case. Run will recheck ownership and stop.
+	if err == nil && placement.startupExpired(j.Started, l.Guard.Now().Unix()) {
+		return api.Inputs{}, gpu.Supervisor{}, drift
+	}
+	return inputs, timer, err
 }
 
 // Upload uses the supervisor's one-use capability as well as S3 conditional

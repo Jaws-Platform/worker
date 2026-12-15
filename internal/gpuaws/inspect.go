@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"syscall"
 	"time"
 
 	api "github.com/Jaws-Platform/contract/gpu"
@@ -51,32 +53,65 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return b.data.Write(p)
 }
 
-func (i Inspector) run(ctx context.Context, dir string, x CheckInput) (CheckReport, error) {
-	var out CheckReport
-	if !filepath.IsAbs(i.Program) || !hashPattern.MatchString(i.Digest) {
-		return out, badWork
+func (i Inspector) openProgram() (*os.File, error) {
+	if !filepath.IsAbs(i.Program) || filepath.Clean(i.Program) != i.Program || !hashPattern.MatchString(i.Digest) {
+		return nil, badWork
 	}
 	info, err := os.Lstat(i.Program)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
-		return out, badWork
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Mode().Perm()&0022 != 0 || info.Mode().Perm()&0111 == 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return nil, badWork
 	}
-	f, err := os.Open(i.Program)
+	f, err := os.OpenFile(i.Program, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || info.Mode() != opened.Mode() {
+		f.Close()
+		return nil, badWork
+	}
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil || fmt.Sprintf("sha256:%x", h.Sum(nil)) != i.Digest {
+		f.Close()
+		return nil, badWork
+	}
+	return f, nil
+}
+
+func (i Inspector) verifyProgram() error {
+	f, err := i.openProgram()
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// Linux executes the open file we hashed, even if the path is replaced
+// between verification and exec. The package must still be read-only.
+func checkerCommand(ctx context.Context, f *os.File) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, f.Name())
+	if runtime.GOOS == "linux" {
+		cmd.ExtraFiles = []*os.File{f}
+		cmd.Path = "/proc/self/fd/3"
+	}
+	return cmd
+}
+
+func (i Inspector) run(ctx context.Context, dir string, x CheckInput) (CheckReport, error) {
+	var out CheckReport
+	f, err := i.openProgram()
 	if err != nil {
 		return out, err
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	if errors.Join(err, f.Close()) != nil || fmt.Sprintf("sha256:%x", h.Sum(nil)) != i.Digest {
-		return out, badWork
-	}
-	cmd := exec.CommandContext(ctx, i.Program)
+	defer f.Close()
+	cmd := checkerCommand(ctx, f)
 	cmd.Dir = dir
 	cmd.Env = []string{"LANG=C", "HOME=" + dir, "TMPDIR=" + dir}
 	cmd.Stdin = bytes.NewReader(api.Bytes(x))
 	var output bounded
 	cmd.Stdout = &output
 	cmd.WaitDelay = time.Second
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		return out, err
 	}
 	if api.Decode(output.data.Bytes(), &out) != nil || out.Digest != api.Hash(x) {
@@ -89,6 +124,17 @@ func (i Inspector) Handle(ctx context.Context, raw json.RawMessage) (EvidenceRep
 	q, out, err := decodeEnvelope(raw, i.Project)
 	if err != nil {
 		return out, err
+	}
+	if q.Action == "ready" {
+		var target inspectionTarget
+		if api.Decode(q.Payload, &target) != nil || target != i.target() {
+			return out, nil
+		}
+		if err = i.probe(ctx); err != nil {
+			return out, err
+		}
+		out.Verified = true
+		return out, nil
 	}
 	var v Inspection
 	if api.Decode(q.Payload, &v) != nil {
@@ -194,7 +240,7 @@ func (i Inspector) check(ctx context.Context, kind string, v Inspection) error {
 		if err != nil {
 			return err
 		}
-		if !negative.Rejected || negative.Loaded || negative.Compatible || negative.Next != 0 || negative.Reference != "" {
+		if !negative.rejection() {
 			return drift
 		}
 	}

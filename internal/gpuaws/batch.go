@@ -95,7 +95,7 @@ func (p *Provider) Profile(ctx context.Context, r api.Request) (api.Profile, err
 	if err != nil {
 		return api.Profile{}, err
 	}
-	_, err = p.Verifier.check(ctx, "placement", r.Project, PlacementRequest{r, p.Queues[a.Queue]})
+	_, err = p.Verifier.check(ctx, "placement-ready", r.Project, PlacementRequest{r, p.Queues[a.Queue]})
 	return a, err
 }
 
