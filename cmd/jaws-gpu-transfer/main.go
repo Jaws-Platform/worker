@@ -11,7 +11,7 @@ import (
 
 func main() {
 	log.SetFlags(0)
-	if err := gputransfer.Transfer(context.Background(), os.Getenv("JAWS_GPU_INPUTS"), os.Args[1:], os.Stdin, os.Stdout); err != nil {
+	if err := gputransfer.TransferForJob(context.Background(), os.Getenv("JAWS_GPU_INPUTS"), os.Args[1:], os.Stdin, os.Stdout, os.Getenv("AWS_BATCH_JOB_ID"), os.Getenv("JAWS_GPU_CORRELATION")); err != nil {
 		log.Fatal(err)
 	}
 }

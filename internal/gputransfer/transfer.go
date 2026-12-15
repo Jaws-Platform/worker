@@ -45,6 +45,19 @@ var hashPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 // Transfer is the unprivileged client for the guard socket. It has no
 // cloud dependency, can only read local regular files, and never retries.
 func Transfer(ctx context.Context, inputs string, paths []string, header io.Reader, out io.Writer) error {
+	return transfer(ctx, inputs, paths, header, out, "", "")
+}
+
+// TransferForJob binds the acknowledgement to the Batch task and attempt.
+// The caller must abandon the attempt on any error, including a lost reply.
+func TransferForJob(ctx context.Context, inputs string, paths []string, header io.Reader, out io.Writer, job, correlation string) error {
+	if !api.Label.MatchString(job) || !hashPattern.MatchString(correlation) {
+		return ErrInvalid
+	}
+	return transfer(ctx, inputs, paths, header, out, job, correlation)
+}
+
+func transfer(ctx context.Context, inputs string, paths []string, header io.Reader, out io.Writer, job, correlation string) error {
 	var u Update
 	data, err := io.ReadAll(io.LimitReader(header, 1<<20+1))
 	if err != nil || len(data) > 1<<20 || api.Decode(data, &u) != nil || !filepath.IsAbs(inputs) || len(paths) != len(u.Parts) || len(paths) > 4096 {
@@ -112,6 +125,9 @@ func Transfer(ctx context.Context, inputs string, paths []string, header io.Read
 	var note Notice
 	ack, err := io.ReadAll(io.LimitReader(conn, 64<<10+1))
 	if err != nil || len(ack) > 64<<10 || api.Decode(ack, &note) != nil || note.Kind != u.Kind || note.Step != u.Step || note.Restored != u.Restored || note.Reference != u.Reference || note.Negative != u.Negative || !hashPattern.MatchString(note.Correlation) || !api.Label.MatchString(note.Job) {
+		return ErrInvalid
+	}
+	if job != "" && (note.Job != job || note.Correlation != correlation) {
 		return ErrInvalid
 	}
 	_, err = out.Write(ack)

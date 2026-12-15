@@ -26,7 +26,12 @@ func TestTransferAcknowledgement(t *testing.T) {
 	}
 	u := Update{Kind: "checkpoint", Step: 8, Parts: []Part{{Role: "state"}}}
 	note := Notice{Job: "example", Correlation: api.Hash("synthetic"), Kind: u.Kind, Step: u.Step}
-	for _, mode := range []string{"valid", "wrong-step", "truncated", "oversized", "unknown-field"} {
+	for _, pair := range [][2]string{{"", note.Correlation}, {note.Job, ""}, {note.Job, "invalid"}} {
+		if err := TransferForJob(t.Context(), dir, nil, nil, io.Discard, pair[0], pair[1]); err != ErrInvalid {
+			t.Fatal("accepted invalid task identity")
+		}
+	}
+	for _, mode := range []string{"valid", "wrong-job", "wrong-attempt", "wrong-step", "truncated", "oversized", "unknown-field"} {
 		t.Run(mode, func(t *testing.T) {
 			listener, err := net.Listen("unix", filepath.Join(dir, "commit.sock"))
 			if err != nil {
@@ -36,7 +41,7 @@ func TestTransferAcknowledgement(t *testing.T) {
 			var out bytes.Buffer
 			done := make(chan error, 1)
 			go func() {
-				done <- Transfer(t.Context(), filepath.Join(dir, "inputs.json"), []string{part}, bytes.NewReader(api.Bytes(u)), &out)
+				done <- TransferForJob(t.Context(), filepath.Join(dir, "inputs.json"), []string{part}, bytes.NewReader(api.Bytes(u)), &out, note.Job, note.Correlation)
 			}()
 			deadline := time.Now().Add(5 * time.Second)
 			if err := listener.(*net.UnixListener).SetDeadline(deadline); err != nil {
@@ -65,6 +70,14 @@ func TestTransferAcknowledgement(t *testing.T) {
 			}
 			reply := api.Bytes(note)
 			switch mode {
+			case "wrong-job":
+				wrong := note
+				wrong.Job = "other"
+				reply = api.Bytes(wrong)
+			case "wrong-attempt":
+				wrong := note
+				wrong.Correlation = api.Hash("different")
+				reply = api.Bytes(wrong)
 			case "wrong-step":
 				wrong := note
 				wrong.Step++

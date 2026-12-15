@@ -39,7 +39,7 @@ GOPROXY=off GOWORK=off GOTOOLCHAIN=local make gpu-tools IMAGE_ARCH=arm64
 Record the revision, exact toolchain and both SHA-256 digests. Install only the matching binaries from `.build/gpu/linux-<architecture>/` after verifying them against independently trusted pins.
 
 * Run `jaws-gpu-guard` without arguments under the protected host supervisor. It uses the same environment and signal handling as `jaws-worker gpu-guard`. Keep it and its configuration outside the trainer.
-* Put only `jaws-gpu-transfer` in the trainer image. It uses the local socket protocol and depends on no AWS SDK, Lambda runtime or Worker service package. Task identity, metadata access and network isolation remain infrastructure responsibilities.
+* Put only `jaws-gpu-transfer` in the trainer image. It uses the local socket protocol and depends on no AWS SDK, Lambda runtime or Worker service package. It requires the Batch-provided `AWS_BATCH_JOB_ID` and the Worker-supplied `JAWS_GPU_CORRELATION` and matches both before printing a notice. Existing callers of `jaws-worker gpu-transfer` should continue to check these fields themselves. Task identity, metadata access and network isolation remain infrastructure responsibilities.
 
 These local builds do not install services or publish artifacts. Pin the resulting trainer image and requalify any changed workload before dispatch.
 
