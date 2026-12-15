@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/Jaws-Platform/worker/compare/v0.14.0...v0.15.0) (2026-12-15)
+
+
+### Features
+
+* **runtime:** verify gpu dispatch readiness and build separate linux host tools ([#36](https://github.com/Jaws-Platform/worker/issues/36)) ([4b55b47](https://github.com/Jaws-Platform/worker/commit/4b55b479b538848de3898cad32bbd43629c20e9e))
+
 ## [0.14.0](https://github.com/Jaws-Platform/worker/compare/v0.13.0...v0.14.0) (2026-12-15)
 
 
