@@ -13,7 +13,6 @@ import (
 
 	"github.com/Jaws-Platform/worker/internal/release"
 	"github.com/Jaws-Platform/worker/internal/stage"
-	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-lambda-go/lambdacontext"
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -36,17 +35,16 @@ type privateReleaseWorker struct {
 	now        func() time.Time
 }
 
-func startReleaseWorker(api pausedWorker, cfg aws.Config) error {
+func releaseHandler(api pausedWorker, cfg aws.Config) (any, error) {
 	cfg.BaseEndpoint = nil
 	cfg.EndpointResolver = nil
 	cfg.EndpointResolverWithOptions = nil
 	w, err := newReleaseWorker(api, os.Getenv("JAWS_RELEASE_ENROLLMENT"), release.AWS{Config: cfg}.Stages)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	log.Printf("release Worker of %s/%s, enrollment %s", w.enrollment.Project, w.enrollment.Deployment, w.enrollment.Digest)
-	lambda.Start(w.run)
-	return nil
+	return w.run, nil
 }
 
 func newReleaseWorker(api pausedWorker, raw string, stages func(region string) stage.Opener) (privateReleaseWorker, error) {

@@ -83,10 +83,6 @@ func assumedARN(account, role, session string) string {
 }
 
 func (a AWS) Open(ctx context.Context, step Stage) (DeploymentTarget, error) {
-	return a.open(ctx, step, nil)
-}
-
-func (a AWS) open(ctx context.Context, step Stage, smoke *Document) (*ssmTarget, error) {
 	t := step.Target
 	if !t.valid(step.Account) {
 		return nil, errors.New("invalid deployment binding")
@@ -97,9 +93,6 @@ func (a AWS) open(ctx context.Context, step Stage, smoke *Document) (*ssmTarget,
 	// Even a broader workload role can run only the reviewed documents on the
 	// bound EC2 instance in this session.
 	resources := fmt.Sprintf("%q,%q,%q", t.Observe.ARN, t.Apply.ARN, instance)
-	if smoke != nil {
-		resources += fmt.Sprintf(",%q", smoke.ARN)
-	}
 	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[
 	  {"Effect":"Allow","Action":"ssm:SendCommand","Resource":[%s]},
 	  {"Effect":"Allow","Action":"ssm:GetCommandInvocation","Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":%q}}}
@@ -118,13 +111,12 @@ func (a AWS) open(ctx context.Context, step Stage, smoke *Document) (*ssmTarget,
 		return nil, errors.New("authenticated account or role does not match the reviewed target")
 	}
 	client := ssm.NewFromConfig(cfg, func(o *ssm.Options) { o.BaseEndpoint = nil })
-	return &ssmTarget{client: client, binding: t, smoke: smoke}, nil
+	return &ssmTarget{client: client, binding: t}, nil
 }
 
 type ssmTarget struct {
 	client  *ssm.Client
 	binding Target
-	smoke   *Document
 }
 
 func (t *ssmTarget) send(ctx context.Context, doc Document, attempt string, params map[string][]string) (string, error) {

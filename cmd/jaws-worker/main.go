@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -81,19 +82,34 @@ func main() {
 		lambda.Start(handler)
 		return
 	}
-	if mode := os.Getenv("JAWS_WORKER_MODE"); mode == "private-api-paused" || mode == "private-api-canary" || mode == "private-api-ssm" || mode == "private-api-promotion" || mode == "private-api-release" {
-		if err := startPausedWorker(); err != nil {
-			log.Fatal(err)
-		}
-		return
+	handler, err := lambdaHandler()
+	if err != nil {
+		log.Fatal(err)
+	}
+	lambda.Start(handler)
+}
+
+// removedModes were replaced by pipeline releases, which run in
+// private-api-release. A function left on one stops at startup instead of
+// running as another mode.
+var removedModes = []string{"private-api-ssm", "private-api-promotion", "private-api-canary"}
+
+// lambdaHandler returns the handler of a private Beacon API mode, or of a
+// local admission or worker mode.
+func lambdaHandler() (any, error) {
+	switch mode := os.Getenv("JAWS_WORKER_MODE"); {
+	case slices.Contains(removedModes, mode):
+		return nil, fmt.Errorf("JAWS_WORKER_MODE=%s was removed: pipeline releases replace it, in the mode private-api-release", mode)
+	case mode == "private-api-paused" || mode == "private-api-release":
+		return privateHandler()
 	}
 	table, project, mode := os.Getenv("RELEASE_TABLE"), os.Getenv("PROJECT"), os.Getenv("JAWS_RELEASE_MODE")
 	if table == "" || os.Getenv("AWS_REGION") == "" {
-		log.Fatal("RELEASE_TABLE and AWS_REGION are required")
+		return nil, errors.New("RELEASE_TABLE and AWS_REGION are required")
 	}
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	aws := release.AWS{Config: cfg}
 	runtime := release.Runtime{
@@ -102,15 +118,14 @@ func main() {
 	}
 	switch mode {
 	case "admission":
-		lambda.Start(runtime.Submit)
+		return runtime.Submit, nil
 	case "", "worker":
 		if project == "" {
-			log.Fatal("PROJECT is required in worker mode")
+			return nil, errors.New("PROJECT is required in worker mode")
 		}
-		lambda.Start(runtime.Wake(project))
-	default:
-		log.Fatal("invalid JAWS_RELEASE_MODE")
+		return runtime.Wake(project), nil
 	}
+	return nil, errors.New("invalid JAWS_RELEASE_MODE")
 }
 
 func preparePolicy(args []string, out io.Writer) error {
