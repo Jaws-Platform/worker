@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 
 	api "github.com/Jaws-Platform/contract/gpu"
@@ -58,6 +59,20 @@ func TransferForJob(ctx context.Context, inputs string, paths []string, header i
 }
 
 func transfer(ctx context.Context, inputs string, paths []string, header io.Reader, out io.Writer, job, correlation string) error {
+	var staged api.Inputs
+	if job != "" {
+		if !filepath.IsAbs(inputs) || filepath.Clean(inputs) != inputs {
+			return ErrInvalid
+		}
+		f, err := openPart(inputs)
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(io.LimitReader(f, 8<<20+1))
+		if errors.Join(err, f.Close()) != nil || api.Decode(b, &staged) != nil {
+			return ErrInvalid
+		}
+	}
 	var u Update
 	data, err := io.ReadAll(io.LimitReader(header, 1<<20+1))
 	if err != nil || len(data) > 1<<20 || api.Decode(data, &u) != nil || !filepath.IsAbs(inputs) || len(paths) != len(u.Parts) || len(paths) > 4096 {
@@ -74,7 +89,7 @@ func transfer(ctx context.Context, inputs string, paths []string, header io.Read
 		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > MaxPart {
 			return ErrInvalid
 		}
-		f, err := os.Open(path)
+		f, err := openPart(path)
 		if err != nil {
 			return err
 		}
@@ -127,9 +142,45 @@ func transfer(ctx context.Context, inputs string, paths []string, header io.Read
 	if err != nil || len(ack) > 64<<10 || api.Decode(ack, &note) != nil || note.Kind != u.Kind || note.Step != u.Step || note.Restored != u.Restored || note.Reference != u.Reference || note.Negative != u.Negative || !hashPattern.MatchString(note.Correlation) || !api.Label.MatchString(note.Job) {
 		return ErrInvalid
 	}
-	if job != "" && (note.Job != job || note.Correlation != correlation) {
+	if job != "" && (note.Job != job || note.Correlation != correlation || !note.matches(staged)) {
 		return ErrInvalid
 	}
-	_, err = out.Write(ack)
+	n, err := out.Write(ack)
+	if err == nil && n != len(ack) {
+		return io.ErrShortWrite
+	}
 	return err
+}
+
+// Never follow a substituted symlink or wait on a pipe instead of a file.
+func openPart(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, ErrInvalid
+	}
+	return f, nil
+}
+
+// Bind the durable notice to the frozen attempt. Restore consumes an existing
+// version, whereas a checkpoint or model must acknowledge a new manifest.
+func (n Notice) matches(x api.Inputs) bool {
+	switch n.Kind {
+	case "restore":
+		cp := x.Restore
+		return cp != nil && cp.Manifest.Valid("") && cp.Manifest.Role == "checkpoint" && n.Object == (api.Object{}) &&
+			n.Step == cp.Step+1 && n.Restored == cp.Manifest.SHA256 && hashPattern.MatchString(n.Reference)
+	case "checkpoint":
+		return n.Step > 0 && n.Step < 1<<62 && n.Restored == "" && !n.Negative && hashPattern.MatchString(n.Reference) &&
+			x.Recovery != "" && n.Object.Valid(x.Recovery) && n.Object.Role == "checkpoint" &&
+			n.Object.Key == fmt.Sprintf("%s%d/manifest.json", x.Recovery, n.Step)
+	case "model":
+		return n.Step == 0 && n.Restored == "" && !n.Negative && n.Reference == "" && x.Output != "" &&
+			n.Object.Valid(x.Output) && n.Object.Role == "model-manifest" && n.Object.Key == x.Output+"manifest.json"
+	}
+	return false
 }
