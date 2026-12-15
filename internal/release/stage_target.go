@@ -2,6 +2,7 @@ package release
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ var (
 	hostOutcomes = []string{"", "unknown", "open", "ready", "rejected", "failed", "rolled-back"}
 	checkReason  = regexp.MustCompile(`^[a-z_]{0,64}$`)
 	pinnedDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	ssmCommandID = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 )
 
 // stageTarget reaches one stage's host and registry.
@@ -217,7 +219,7 @@ func (t *stageTarget) Check(ctx context.Context, attempt, image, revision string
 	if !ok || out.Status != ended || (out.ResponseCode == 0) != (verdict.Outcome == "passed") {
 		return nil, fmt.Errorf("command %s ended %s without a verdict", id, out.Status)
 	}
-	verdict.CommandID, verdict.EvidenceDigest = id, smokeDigest(raw)
+	verdict.CommandID, verdict.EvidenceDigest = id, reportDigest(raw)
 	return &verdict, nil
 }
 
@@ -245,4 +247,9 @@ func decodeVerdict(raw, attempt, image, revision string) (stage.Check, bool) {
 		report.Check.Reason = "" // The verdict stands without its reason.
 	}
 	return stage.Check{Outcome: outcome, Reason: report.Check.Reason}, known
+}
+
+// reportDigest is the evidence digest of a host's exact report.
+func reportDigest(raw string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw)))
 }

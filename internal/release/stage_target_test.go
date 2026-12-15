@@ -280,7 +280,7 @@ func TestStageCheck(t *testing.T) {
 			}
 			continue
 		}
-		want := &stage.Check{Outcome: tc.outcome, Reason: tc.reason, CommandID: stageCommand, EvidenceDigest: smokeDigest(tc.output)}
+		want := &stage.Check{Outcome: tc.outcome, Reason: tc.reason, CommandID: stageCommand, EvidenceDigest: reportDigest(tc.output)}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v %v", name, got, err)
 		}
