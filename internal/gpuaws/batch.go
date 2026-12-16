@@ -40,6 +40,8 @@ type Provider struct {
 	Artifacts, Dataset       GPUStore
 	DatasetPrefix            string
 	Verifier                 Verifier
+	// Set only by the supervised boot path. No remote request can set this.
+	assignment *Measurements
 	// Only an independently built verifier uses this source during its own Batch read.
 	measure func(context.Context, ObservedJob) (*Observation, error)
 }

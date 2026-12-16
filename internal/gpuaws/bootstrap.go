@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -56,7 +57,7 @@ func (h host) assignment(raw []byte, now int64) (Measurements, error) {
 	if m.Runtime == "" || m.Hardware == "" || m.DiskGiB <= 0 || (m.Market != "spot" && m.Market != "on-demand") {
 		return zero, errHost
 	}
-	if _, _, err := hostBinding(m); err != nil {
+	if _, _, err := hostBinding(m); err != nil || !m.ecsIdentity() {
 		return zero, errHost
 	}
 	for _, a := range h.profiles {
@@ -67,7 +68,34 @@ func (h host) assignment(raw []byte, now int64) (Measurements, error) {
 	return zero, errHost
 }
 
-func (h *host) validate(ctx context.Context, raw, policy []byte) error {
+func (m Measurements) startupRemaining(now time.Time) time.Duration {
+	return min(guardStartupWindow, time.Unix(m.StartedMS/1000, 0).Add(guardStartupWindow).Sub(now))
+}
+
+func (m Measurements) ecsIdentity() bool {
+	prefix := "arn:aws:ecs:" + m.Region + ":" + m.Account + ":"
+	cluster, ok := strings.CutPrefix(m.Cluster, prefix+"cluster/")
+	if !ok || !api.Label.MatchString(cluster) {
+		return false
+	}
+	resource := func(arn, kind string) bool {
+		id, found := strings.CutPrefix(arn, prefix+kind+"/"+cluster+"/")
+		return found && api.Label.MatchString(id)
+	}
+	return resource(m.Task, "task") && resource(m.ContainerInstance, "container-instance")
+}
+
+// The independently authenticated Batch record must describe the exact
+// assignment delivered to this boot, even when a job ID is unchanged.
+func (m Measurements) matches(o ObservedJob) bool {
+	r := o.Request
+	p := r.Profile
+	return m.Job == o.ID && m.StartedMS == o.StartedMS && m.Task == o.Task && m.ContainerInstance == o.ContainerInstance &&
+		m.Correlation == r.Correlation && m.Project == r.Project && m.Account == r.AccountID && m.Region == r.Region &&
+		m.Queue == p.Queue && m.Hardware == p.Instance && m.Runtime == p.Runtime && m.Market == p.Market && m.DiskGiB == p.DiskGiB
+}
+
+func (h *host) validate(raw, policy []byte) error {
 	i := h.base
 	if api.Sum(raw) != h.pins.ConfigSHA || api.Sum(policy) != h.pins.EnrollmentSHA ||
 		!hashPattern.MatchString(h.pins.Controls) || !hashPattern.MatchString(h.pins.GuardSHA) ||
@@ -81,7 +109,7 @@ func (h *host) validate(ctx context.Context, raw, policy []byte) error {
 			return errHost
 		}
 	}
-	e, err := i.policy(ctx)
+	e, err := i.decodePolicy(policy)
 	if err != nil || bytes.Equal(h.pins.Observer, make([]byte, 32)) || bytes.Equal(h.pins.Observer, i.Root) || bytes.Equal(h.pins.Observer, e.Policy.SpendKey) || bytes.Equal(h.pins.Observer, e.Policy.ProofKey) {
 		return errHost
 	}
@@ -139,6 +167,8 @@ func (h host) run(ctx context.Context, m Measurements, transport aws.HTTPClient,
 	}
 	l := i.launcher(ctx, cfg)
 	l.Guard.Now = now
+	l.Guard.Policy = h.pinnedPolicy
+	l.Provider.assignment = &m
 	return l.Run(ctx, m.Job, m.Correlation, channelRoot+"/inputs.json")
 }
 

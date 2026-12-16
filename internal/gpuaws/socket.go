@@ -56,7 +56,12 @@ func (s *Session) exchange(ctx context.Context, c net.Conn) error {
 }
 
 func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
-	startup, cancel := context.WithTimeout(ctx, guardStartupWindow)
+	window := guardStartupWindow
+	if m := l.Provider.assignment; m != nil {
+		// Waiting for the verifier must not restart the window on late delivery.
+		window = m.startupRemaining(l.Guard.Now())
+	}
+	startup, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	parent := filepath.Dir(dest)
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
@@ -68,7 +73,10 @@ func (l Launcher) Run(ctx context.Context, id, key, dest string) error {
 	for errors.Is(err, gpu.ErrVerifierUnavailable) && startup.Err() == nil {
 		select {
 		case <-startup.Done():
-		case <-time.After(time.Second):
+		case <-time.After(min(time.Second, window)):
+			if startup.Err() != nil {
+				continue
+			}
 			x, t, err = l.Start(startup, id, key)
 		}
 	}

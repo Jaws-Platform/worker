@@ -26,7 +26,4 @@ gpu-tools:
 # Stage an image overlay only. Never install units on the build machine.
 .PHONY: gpu-host
 gpu-host: gpu-tools
-	mkdir -p .build/gpu/linux-$(IMAGE_ARCH)/host/usr/libexec .build/gpu/linux-$(IMAGE_ARCH)/host/etc/systemd/system/ecs.service.d
-	install -m 0555 .build/gpu/linux-$(IMAGE_ARCH)/jaws-gpu-guard .build/gpu/linux-$(IMAGE_ARCH)/host/usr/libexec/
-	install -m 0444 packaging/gpu/jaws-gpu-* .build/gpu/linux-$(IMAGE_ARCH)/host/etc/systemd/system/
-	install -m 0444 packaging/gpu/ecs.service.d/10-jaws-gpu.conf .build/gpu/linux-$(IMAGE_ARCH)/host/etc/systemd/system/ecs.service.d/
+	sh scripts/stage-gpu-host.sh $(IMAGE_ARCH)

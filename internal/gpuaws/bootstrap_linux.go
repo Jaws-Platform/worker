@@ -42,7 +42,11 @@ func hostFile(path string, uid uint32) ([]byte, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() < 1 || info.Size() > 8<<20 {
+	mode := os.FileMode(0400)
+	if filepath.Dir(path) == hostInbox {
+		mode = 0444
+	}
+	if err != nil || info.Mode() != mode || info.Size() < 1 || info.Size() > 8<<20 {
 		return nil, errHost
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
@@ -56,11 +60,31 @@ func hostFile(path string, uid uint32) ([]byte, error) {
 	return b, nil
 }
 
-func loadHost(ctx context.Context) (host, error) {
+func (h host) pinnedPolicy(context.Context) (api.Enrollment, error) {
+	raw, err := hostFile(hostConfig+"/enrollment", guardUID)
+	if err != nil || api.Sum(raw) != h.pins.EnrollmentSHA {
+		return api.Enrollment{}, errHost
+	}
+	return h.base.decodePolicy(raw)
+}
+
+// A successful fsync on tmpfs is not evidence of survival across a reboot.
+// The owner must still verify the lifecycle of the actual backing volume.
+func persistentState(path string) bool {
+	var fs syscall.Statfs_t
+	if syscall.Statfs(path, &fs) != nil || fs.Flags&1 != 0 {
+		return false
+	}
+	const tmpfs = 0x01021994
+	const ramfs = 0x858458f6
+	return uint32(fs.Type) != tmpfs && uint32(fs.Type) != ramfs
+}
+
+func loadHost(_ context.Context) (host, error) {
 	var h host
 	var fs syscall.Statfs_t
 	if os.Geteuid() != guardUID || os.Getegid() != channelGroup || !channelDirectory(channelRoot) ||
-		!privateDir(hostState, guardUID, 0700) || !privateDir(hostConfig, guardUID, 0700) || !privateDir(hostInbox, 0, 0755) ||
+		!privateDir(hostState, guardUID, 0700) || !persistentState(hostState) || !privateDir(hostConfig, guardUID, 0700) || !privateDir(hostInbox, 0, 0755) ||
 		syscall.Statfs(hostConfig, &fs) != nil || fs.Flags&1 == 0 {
 		return h, errHost
 	}
@@ -93,7 +117,7 @@ func loadHost(ctx context.Context) (host, error) {
 		return h, errHost
 	}
 	h.id = hostIdentity{Instance: strings.TrimSuffix(string(id), "\n"), Boot: strings.TrimSpace(string(boot)), Package: api.Sum(pins)}
-	if err = h.validate(ctx, raw, policy); err != nil {
+	if err = h.validate(raw, policy); err != nil {
 		return h, err
 	}
 	exe, err := os.Open("/proc/self/exe")
@@ -126,6 +150,11 @@ func recordOnce(dir, name string, data []byte) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 func (h host) prepare() error {
+	// ECS registration follows preparation. An existing assignment implies
+	// incorrect boot ordering or an inbox carried over from another machine.
+	if _, err := os.Lstat(hostInbox + "/assignment.json"); !errors.Is(err, os.ErrNotExist) {
+		return errHost
+	}
 	files, err := os.ReadDir(hostState)
 	if err != nil || len(files) != 0 {
 		return errHost

@@ -24,6 +24,9 @@ type Launcher struct {
 // Batch RUNNING begins before trainer startup and counts against the budget.
 func (l Launcher) Start(ctx context.Context, id, correlation string) (api.Inputs, gpu.Supervisor, error) {
 	j, err := l.Provider.Describe(ctx, id)
+	if l.Provider.assignment != nil && errors.Is(err, drift) {
+		return api.Inputs{}, gpu.Supervisor{}, drift
+	}
 	if err == nil && j.Request.Correlation == correlation && j.State == "running" && j.Host == "" {
 		return api.Inputs{}, gpu.Supervisor{}, gpu.ErrVerifierUnavailable
 	}

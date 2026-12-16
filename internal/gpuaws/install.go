@@ -35,9 +35,16 @@ var accountID = regexp.MustCompile("^[0-9]{12}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 func (i Installation) policy(context.Context) (api.Enrollment, error) {
-	var e api.Enrollment
 	raw, err := os.ReadFile(i.Enrollment)
-	if err != nil || api.Decode(raw, &e) != nil || e.Verify(i.Root) != nil {
+	if err != nil {
+		return api.Enrollment{}, errors.New("untrusted GPU enrollment")
+	}
+	return i.decodePolicy(raw)
+}
+
+func (i Installation) decodePolicy(raw []byte) (api.Enrollment, error) {
+	var e api.Enrollment
+	if api.Decode(raw, &e) != nil || e.Verify(i.Root) != nil {
 		return api.Enrollment{}, errors.New("untrusted GPU enrollment")
 	}
 	b := e.Policy.Binding

@@ -2,7 +2,13 @@
 
 package gpuaws
 
-import "context"
+import (
+	"context"
+
+	api "github.com/Jaws-Platform/contract/gpu"
+)
+
+func (host) pinnedPolicy(context.Context) (api.Enrollment, error) { return api.Enrollment{}, errHost }
 
 func loadHost(context.Context) (host, error) { return host{}, errHost }
 func (host) prepare() error                  { return errHost }
