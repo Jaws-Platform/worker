@@ -1,0 +1,26 @@
+[Unit]
+Description=Check and serve one isolated GPU assignment
+Requires=jaws-gpu-prepare.service
+After=jaws-gpu-prepare.service
+StartLimitIntervalSec=infinity
+StartLimitBurst=1
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+TimeoutStopSec=30
+RemainAfterExit=yes
+Restart=no
+User=65531
+Group=65532
+UMask=0027
+ExecStart=/usr/libexec/jaws-gpu-guard serve
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/jaws-gpu /var/lib/jaws-gpu
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_V1_DISABLED=true

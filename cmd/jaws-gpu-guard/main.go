@@ -10,8 +10,17 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "prepare", "verify", "serve":
+			if err := gpuaws.InstalledHost(os.Args[1]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if len(os.Args) != 1 {
-		log.Fatal("jaws-gpu-guard accepts no arguments")
+		log.Fatal("jaws-gpu-guard expects prepare, verify, serve or no arguments")
 	}
 	if err := gpuaws.RunInstalledGuard(); err != nil {
 		log.Fatal(err)
