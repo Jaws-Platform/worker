@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Jaws-Platform/worker/compare/v0.15.0...v0.16.0) (2026-12-16)
+
+
+### Features
+
+* **runtime:** bind isolated gpu guards to a single host boot ([#38](https://github.com/Jaws-Platform/worker/issues/38)) ([45ed2b3](https://github.com/Jaws-Platform/worker/commit/45ed2b3e8dfbf4c59194dea154c31f4d281bfd4c))
+
 ## [0.15.0](https://github.com/Jaws-Platform/worker/compare/v0.14.0...v0.15.0) (2026-12-15)
 
 
