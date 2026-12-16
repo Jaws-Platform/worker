@@ -1,0 +1,27 @@
+[Unit]
+Description=Verify the private JAWS package and reserve a fresh GPU boot
+Before=ecs.service jaws-gpu-guard.path
+RequiresMountsFor=/mnt/jaws /var/lib/jaws-gpu
+StartLimitIntervalSec=infinity
+StartLimitBurst=1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=65531
+Group=65532
+UMask=0077
+StateDirectory=jaws-gpu
+StateDirectoryMode=0700
+RuntimeDirectory=jaws-gpu
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/usr/bin/chmod 2750 /run/jaws-gpu
+ExecStart=/usr/libexec/jaws-gpu-guard prepare
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX

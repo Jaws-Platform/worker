@@ -1,0 +1,9 @@
+[Unit]
+Description=Wait for one protected GPU assignment
+Requires=jaws-gpu-prepare.service
+After=jaws-gpu-prepare.service
+Before=ecs.service
+
+[Path]
+PathExists=/run/jaws-host/assignment.json
+Unit=jaws-gpu-guard.service

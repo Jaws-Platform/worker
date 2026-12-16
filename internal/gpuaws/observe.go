@@ -212,6 +212,9 @@ func (p *Provider) observed(ctx context.Context, d types.JobDetail) (gpu.Job, er
 	if start > 0 && (obs.ContainerInstance == "" || obs.Task == "") {
 		return zero, drift
 	}
+	if p.assignment != nil && !p.assignment.matches(obs) {
+		return zero, drift
+	}
 	var x *Observation
 	if p.measure != nil {
 		x, err = p.measure(ctx, obs)
